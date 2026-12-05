@@ -7,8 +7,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796508694';
-import { leaderOf, sendRoles, goTo } from './lead.js?v=1796508694';
+import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796508961';
+import { leaderOf, sendRoles, goTo } from './lead.js?v=1796508961';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
@@ -346,6 +346,11 @@ function netClear(from, v, spin) {
 // o = anticipo/ritardo rispetto al momento ideale (secondi), power 0..1, spin -1..1
 // direzione orizzontale verso cui è rivolta la faccia della racchetta (tangente dell'angolo; 0 = dritto verso l'avversario)
 const _wq = new THREE.Quaternion(), _wn = new THREE.Vector3();
+function paddleFaceUp(c) {                                  // componente verticale della faccia rivolta all'avversario
+  c.paddle.updateWorldMatrix(true, false); c.paddle.getWorldQuaternion(_wq);
+  _wn.set(0, 0, 1).applyQuaternion(_wq); if (_wn.z * -c.side < 0) _wn.negate();
+  return _wn.y;
+}
 function paddleAim(c) {
   if (!c.trk) return null;
   c.paddle.updateWorldMatrix(true, false); c.paddle.getWorldQuaternion(_wq);
@@ -355,11 +360,19 @@ function paddleAim(c) {
 function strike(c, o, power, spin, kind = 'fore') {
   const side = c.side, from = ball.p.clone();
   const u = clamp(o / .2, -1.4, 1.4);                     // timing normalizzato: 0 = perfetto
+  let openArc = 0;
+  if (kind === 'free') {
+    // faccia aperta (rivolta in su) = palla alta e tagliata; faccia chiusa = palla tesa con effetto in avanti
+    const ny = paddleFaceUp(c), vy = clamp((c.vy || 0) / 4, -1, 1);
+    spin = clamp(vy * .75 - ny * 1.3, -1, 1);
+    openArc = clamp(ny, -.5, 1);
+    if (ny > .55) kind = 'lob';
+  }
   const high = from.y > TH + .38;
   const fire = Math.abs(o) < .035 && kind !== 'lob';        // tempo perfetto = colpo infuocato
   const smash = high && power > .7 && kind !== 'lob';
   if (kind === 'chop') { spin = -.9; power *= .55; }
-  if (kind === 'lob') { spin = .15; power = .9; }
+  if (kind === 'lob') { spin = openArc ? clamp(spin, -.6, .3) : .15; power = Math.max(power, .8); }
   if (fire) power = Math.max(power, .85);
   let depth = lerp(.45, 1.22, power) + (Math.abs(u) > 1 ? rnd(-.1, .25) : 0);
   if (power > .95 && Math.random() < .35) depth += rnd(.1, .3);   // troppo forte: può uscire lunga
@@ -370,7 +383,7 @@ function strike(c, o, power, spin, kind = 'fore') {
   const aim = paddleAim(c);
   if (aim !== null) xT = clamp(from.x * .35 + aim * Math.abs(zT - from.z) * .42 + side * u * .1, -1.1, 1.1);
   if (u > .6) { power *= lerp(1, .55, clamp((u - .6) / .9, 0, 1)); }   // in ritardo: colpo spinto, debole e largo
-  let t = kind === 'lob' ? 1.35 : smash ? .32 : lerp(1.0, .5, power) * (spin > .2 ? .92 : spin < -.2 ? 1.12 : 1);
+  let t = kind === 'lob' ? 1.35 : smash ? .32 : lerp(1.0, .5, power) * (spin > .2 ? .92 : spin < -.2 ? 1.12 : 1) * (1 + Math.max(0, openArc) * .5);
   if (fire) { t *= .72; xT = clamp(xT, -.68, .68); }
   ball.spin = smash ? .6 : spin;
   ball.fire = fire;
@@ -420,8 +433,8 @@ function swingFrom(c, power, spin, kind) {
   if (!c || c.cool > 0) return;
   initAudio();
   power = clamp(+power || 0, 0, 1); spin = clamp(+spin || 0, -1, 1);
-  if (c.trk && (kind === 'fore' || kind === 'back' || !kind)) kind = c.sideX < -.12 ? 'fore' : 'back';
-  startSwingAnim(c, kind);
+  if (c.trk) { kind = 'free'; c.cool = .3; }                 // telefono: il braccio fa solo quello che fai tu
+  else startSwingAnim(c, kind);
   if (S.mode === 'serve' && S.comp[S.server] === c) {
     if (c.trk) { if (c.tossT == null) return; const tt = S.clock - c.tossT; if (tt < .25) return; c.tossT = null; } S.serveReq = { c, power, spin, at: S.clock + .11 }; return; }
   if (S.mode !== 'rally' || ball.hitter === c.side || c.hitDone) return;
@@ -652,7 +665,7 @@ function updateCompetitor(c, dt, now) {
   }
   // racchetta 1:1 col telefono (come col telecomando con sensore di movimento).
   // Presa naturale: la racchetta prolunga l'avambraccio; il polso è appena piegato, il gomito resta vicino al fianco.
-  const tracking = c.rk && performance.now() - c.rk.at < 400 && (S.mode === 'rally' || S.mode === 'serve');
+  const tracking = c.rk && performance.now() - c.rk.at < 400 && (S.mode === 'rally' || S.mode === 'serve' || S.mode === 'point');
   if (tracking !== !!c.trk) { c.trk = tracking; if (!tracking) { c.paddle.position.set(0, .01, 0); c.paddle.rotation.set(-.25, 0, 0); } }
   if (tracking) {
     const q = c.rk.q;
@@ -664,8 +677,9 @@ function updateCompetitor(c, dt, now) {
     _nrm.set(0, 0, 1).applyQuaternion(_pq); if (_nrm.z < 0) _nrm.negate();   // faccia rivolta verso la rete
     c.sideX = lerp(c.sideX ?? -.3, _tip.x + _nrm.x * .3, 1 - Math.exp(-dt * 6));   // < 0: racchetta a destra = dritto
     // mano: si sposta verso dove punta la racchetta (dritto a destra, rovescio davanti al corpo)
-    _hv.set(-.2 + _tip.x * .3 - _nrm.x * .12, 1.0 + _tip.y * .14, .32 + _tip.z * .12);
-    _hv.y = clamp(_hv.y, .6, 1.45); _hv.x = clamp(_hv.x, -.62, .3);
+    c.vy = lerp(c.vy || 0, dt > 0 ? (_tip.y - (c.ptY ?? _tip.y)) / dt : 0, .5); c.ptY = _tip.y;
+    _hv.set(-.2 + _tip.x * .42 - _nrm.x * .18, 1.0 + _tip.y * .3, .3 + _tip.z * .2 + Math.max(0, _nrm.z) * .06);
+    _hv.y = clamp(_hv.y, .55, 1.6); _hv.x = clamp(_hv.x, -.7, .38);
     m.hips.rotation.y = clamp(-(_hv.x + .2) * 1.1, -.75, .75);        // il busto ruota con il braccio
     m.head.rotation.y = -m.hips.rotation.y * .7;
     // avambraccio: dal gomito alla mano, in linea con il manico ma meno ripido (polso)
@@ -700,8 +714,8 @@ function updateCompetitor(c, dt, now) {
   if ((S.mode === 'point' || S.mode === 'over') && c.react) {
     const win = S.mode === 'over' ? S.winner === c : c.react === 'happy';
     m.setExpr(win ? 'happy' : 'sad');
-    if (win) { m.root.position.y = Math.abs(Math.sin(t * 6)) * .15; Ra.piv.rotation.set(-2.7, 0, -.3); Ra.elbow.rotation.x = -.3; La.piv.rotation.set(0, 0, 2.4); La.elbow.rotation.x = -.6; m.hips.rotation.x = 0; for (const L of m.legs) { L.rotation.x = 0; L.knee.rotation.x = 0; } }
-    else { m.head.rotation.x = .45; m.hips.rotation.x = .35; Ra.piv.rotation.set(0, 0, -.1); La.piv.rotation.set(0, 0, .1); Ra.elbow.rotation.x = La.elbow.rotation.x = -.15; }
+    if (win) { m.root.position.y = Math.abs(Math.sin(t * 6)) * .15; if (!c.trk) { Ra.piv.rotation.set(-2.7, 0, -.3); Ra.elbow.rotation.x = -.3; } La.piv.rotation.set(0, 0, 2.4); La.elbow.rotation.x = -.6; m.hips.rotation.x = 0; for (const L of m.legs) { L.rotation.x = 0; L.knee.rotation.x = 0; } }
+    else { m.head.rotation.x = .45; La.piv.rotation.set(0, 0, .1); La.elbow.rotation.x = -.15; if (!c.trk) { m.hips.rotation.x = .35; Ra.piv.rotation.set(0, 0, -.1); Ra.elbow.rotation.x = -.15; } }
   } else m.setExpr(S.mode === 'rally' && ball.hitter !== side ? 'normal' : 'normal');
 }
 
