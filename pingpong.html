@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Isola Strike – Ping pong</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0a2540;font-family:"Trebuchet MS",system-ui,sans-serif;color:#fff}
+  canvas{display:block}
+  .glass{background:rgba(10,30,55,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.18);border-radius:22px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+  #lobby{position:fixed;left:4vw;top:50%;transform:translateY(-50%);padding:28px 34px;width:min(420px,40vw);text-align:center}
+  #lobby h1{margin:0 0 4px;font-size:44px;letter-spacing:1px;background:linear-gradient(90deg,#ffd36e,#ff7aa8,#6ee7ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+  #lobby .sub{opacity:.8;margin-bottom:16px}
+  .games{display:flex;gap:8px;justify-content:center;margin:10px 0 12px}.g{flex:1;padding:8px 4px;border-radius:14px;background:rgba(255,255,255,.08);font-size:26px;opacity:.55}.g b{display:block;font-size:14px}.g i{display:block;font-size:11px;opacity:.8}.g.on{opacity:1;background:rgba(255,211,110,.25);box-shadow:inset 0 0 0 2px #ffd36e}
+  #qr{background:#fff;border-radius:14px;padding:8px;width:200px;height:200px;image-rendering:pixelated}
+  #code{font-size:40px;font-weight:bold;letter-spacing:8px;margin:8px 0}
+  #plist{display:flex;flex-direction:column;gap:6px;margin:14px 0}
+  .pl{padding:8px 12px;border-radius:12px;font-weight:bold;font-size:20px}
+  #net{font-size:14px;opacity:.75}
+  #lobby .go{margin-top:10px;font-size:16px;opacity:.9}
+  #score{position:fixed;top:16px;left:50%;transform:translateX(-50%);padding:10px 14px;display:none}
+  table{border-collapse:collapse}
+  td{border:1px solid rgba(255,255,255,.25);text-align:center;font-weight:bold}
+  td.n{padding:0 12px;text-align:left;min-width:90px;font-size:18px}
+  td.f{width:46px;vertical-align:top;padding:0}
+  td.f .r{display:flex;justify-content:flex-end}
+  td.f .r span{width:18px;height:20px;font-size:15px;border-left:1px solid rgba(255,255,255,.25);border-bottom:1px solid rgba(255,255,255,.25)}
+  td.f .t{font-size:17px;height:22px;line-height:22px}
+  td.f.f10{width:64px}
+  td.tot{width:56px;font-size:22px}
+  tr.cur td{background:rgba(255,211,110,.18)}
+  td.f.now{box-shadow:inset 0 0 0 2px #ffd36e}
+  #banner{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:110px;font-weight:900;font-style:italic;pointer-events:none;opacity:0;
+    text-shadow:0 6px 0 #b4235a,0 12px 30px rgba(0,0,0,.5);color:#fff7d6;letter-spacing:4px}
+  #banner small{display:block;font-size:34px;font-style:normal;text-shadow:0 3px 10px rgba(0,0,0,.6)}
+  #banner.show{animation:pop 2s ease-out forwards}
+  @keyframes pop{0%{opacity:0;transform:scale(.3) rotate(-6deg)}12%{opacity:1;transform:scale(1.12) rotate(2deg)}20%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:scale(1.05)}}
+  #hint{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);padding:12px 24px;font-size:20px;display:none;white-space:nowrap}
+  #hint b{color:#ffd36e}
+  #pscore{position:fixed;top:16px;left:50%;transform:translateX(-50%);padding:10px 22px;display:none;font-size:30px;font-weight:900;white-space:nowrap}
+  #pscore span{display:inline-block;min-width:44px;text-align:center}#pscore .srv{font-size:18px;vertical-align:middle}
+  a.g{color:inherit;text-decoration:none;cursor:pointer}a.g:hover{opacity:.9}
+  #meter{position:fixed;right:40px;bottom:120px;width:26px;height:240px;display:none;padding:4px}
+  #meter div{position:absolute;bottom:4px;left:4px;right:4px;border-radius:12px;background:linear-gradient(#ff4f6d,#ffd36e,#22c55e)}
+</style>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
+<script type="importmap">
+{"imports":{
+  "three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/",
+  "cannon-es":"https://unpkg.com/cannon-es@0.20.0/dist/cannon-es.js"
+}}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="lobby" class="glass">
+  <h1>Isola Strike</h1>
+  <div class="games"><a class="g" data-href="index.html">🎳<b>Bowling</b></a><div class="g on">🏓<b>Ping pong</b></div><div class="g">🏐<b>Pallavolo</b><i>in arrivo</i></div></div>
+  <div class="sub">Inquadra il QR col telefono per entrare</div>
+  <img id="qr" alt="QR code">
+  <div id="code">····</div>
+  <div id="net">Apertura stanza…</div>
+  <div id="plist"></div>
+  <div class="go">1 giocatore = sfida contro il computer · 2 giocatori = sfida tra voi<br>Premi <b>Inizia</b> sul telefono (o <b>Invio</b> qui)</div>
+</div>
+
+<div id="score" class="glass"></div>
+<div id="banner"></div>
+<div id="hint" class="glass"></div>
+<div id="pscore" class="glass"></div>
+
+<script type="module" src="js/pingpong.js"></script>
+</body>
+</html>

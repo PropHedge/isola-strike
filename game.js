@@ -513,7 +513,7 @@ function addPlayer(name, conn, avatar) {
   const p = { name: (name || 'Giocatore').slice(0, 12), color, conn, frames: emptyFrames() };
   setAvatar(p, avatar);
   (S.mode === 'lobby' ? S.players : S.waiting).push(p);
-  send(p, { t: 'welcome', color, name: p.name });
+  send(p, { t: 'welcome', color, name: p.name, game: 'bowling' });
   send(p, S.mode === 'lobby' ? { t: 'lobby' } : { t: 'wait' });
   renderLobby();
   return p;
@@ -793,20 +793,22 @@ function renderLobby() {
   $('plist').innerHTML = S.players.concat(S.waiting).map(p => `<div class="pl" style="background:${p.color}">${p.name}</div>`).join('')
     || '<div style="opacity:.6">Nessun giocatore ancora</div>';
 }
-let peer = null, room = '';
+let peer = null, room = '', wantRoom = (new URLSearchParams(location.search).get('room') || '').replace(/\D/g, ''), roomTries = 0;
 function openRoom() {
   if (!window.Peer) { $('net').textContent = 'Rete non disponibile: gioca con la tastiera.'; return; }
-  room = String(Math.floor(1000 + Math.random() * 9000));
+  // stessa stanza quando si cambia gioco: i telefoni si ricollegano da soli
+  room = /^\d{4}$/.test(wantRoom) && roomTries < 6 ? wantRoom : String(Math.floor(1000 + Math.random() * 9000));
   peer = new Peer('isolastrike-' + room);
   peer.on('open', () => {
     $('code').textContent = room;
+    document.querySelectorAll('a.g[data-href]').forEach(a => a.href = a.dataset.href + '?room=' + room);
     const url = new URL('controller.html?room=' + room + '&v=' + Date.now().toString(36), location.href).href;
     if (window.qrcode) { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').src = q.createDataURL(6, 2); }
     $('net').textContent = location.protocol === 'https:' ? 'Stanza pronta' :
       'Attenzione: per gli iPhone la pagina deve essere su HTTPS (vedi README)';
   });
   peer.on('error', e => {
-    if (e.type === 'unavailable-id') { peer.destroy(); openRoom(); }
+    if (e.type === 'unavailable-id') { peer.destroy(); roomTries++; setTimeout(openRoom, room === wantRoom ? 1500 : 0); }
     else $('net').textContent = 'Errore rete: ' + e.type;
   });
   peer.on('connection', conn => {

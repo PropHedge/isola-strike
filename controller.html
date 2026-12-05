@@ -40,6 +40,9 @@
   #throw small{font-size:15px;font-weight:normal;opacity:.9}
   #throw.hold{transform:scale(.94);box-shadow:0 4px 0 rgba(0,0,0,.35),0 0 0 10px #ffd36e}
   #throw:disabled{filter:grayscale(.8) brightness(.6)}
+  #racket{width:min(320px,80vw);height:min(320px,80vw);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:20px;
+    background:radial-gradient(circle at 35% 30%,#fff6,transparent 40%),var(--c);box-shadow:0 10px 0 rgba(0,0,0,.35),0 0 0 6px rgba(255,255,255,.25);font-size:19px}
+  #racket{font-size:20px}#racket small{font-size:14px;opacity:.85;margin-top:6px}#racket.hit{transform:scale(.94);box-shadow:0 4px 0 rgba(0,0,0,.35),0 0 0 12px #ffd36e}
   #tip{min-height:40px;text-align:center;font-size:17px;max-width:340px;opacity:.9}
   #jmsg{min-height:22px;text-align:center}
 </style>
@@ -64,6 +67,7 @@
   <div id="status">Connesso!</div>
   <div id="aim"><span>◀ posizione ▶</span><div id="aimdot"></div></div>
   <div id="dir" class="strip"><span>↖ direzione ↗</span><div id="dirdot"></div></div>
+  <div id="racket" hidden>🏓<br>Tieni il telefono come una racchetta<br>e fai lo <b>swing</b>!<small>(oppure tocca qui)</small></div>
   <button id="throw" disabled>TIENI PREMUTO<br><small>porta il braccio indietro,<br>swing in avanti e rilascia</small></button>
   <button id="start" hidden>▶ Inizia partita</button>
   <button id="edit" hidden>✏️ Modifica personaggio</button>
@@ -156,19 +160,33 @@ $('go').onclick = async () => {
   $('jmsg').textContent = 'Connessione…';
   // passa subito ai comandi: il menu del personaggio sparisce
   $('join').hidden = true; $('pad').hidden = false; status('Connessione alla TV…');
-  const fail = t => { status(t); $('edit').hidden = false; $('edit').textContent = '↻ Riprova'; $('edit').onclick = () => location.reload(); };
+  connect(room, name);
+};
+let game = 'bowling', retries = 0;
+const fail = t => { status(t); $('edit').hidden = false; $('edit').textContent = '↻ Riprova'; $('edit').onclick = () => location.reload(); };
+function connect(room, name) {
   const peer = new Peer();
   peer.on('open', () => {
     conn = peer.connect('isolastrike-' + room, { reliable: true });
     const to = setTimeout(() => { if (!joined) fail('La TV non risponde: ricarica la pagina della TV e scansiona di nuovo il QR'); }, 9000);
-    conn.on('open', () => { clearTimeout(to); conn.send({ t: 'hello', name, avatar: AV }); });
-    conn.on('error', e => fail('Errore di connessione: ' + (e.type || e)));
+    conn.on('open', () => { clearTimeout(to); retries = 0; conn.send({ t: 'hello', name, avatar: AV }); });
+    conn.on('error', e => !joined && fail('Errore di connessione: ' + (e.type || e)));
     conn.on('data', onData);
-    conn.on('close', () => { myTurn = false; status('Disconnesso: ricarica la pagina'); $('throw').disabled = true; });
+    // la TV ha cambiato gioco (o si è ricaricata): mi ricollego da solo alla stessa stanza
+    conn.on('close', () => { myTurn = false; $('throw').disabled = true; reconnect(room, name, peer); });
   });
-  peer.on('error', e => fail(e.type === 'peer-unavailable' ? 'Stanza non trovata: ricarica la TV e scansiona il nuovo QR' : 'Errore: ' + e.type));
-};
-
+  peer.on('error', e => {
+    if (joined) return reconnect(room, name, peer);
+    fail(e.type === 'peer-unavailable' ? 'Stanza non trovata: ricarica la TV e scansiona il nuovo QR' : 'Errore: ' + e.type);
+  });
+}
+function reconnect(room, name, peer) {
+  if (peer.__retrying) return; peer.__retrying = true;
+  try { peer.destroy(); } catch (e) { }
+  if (++retries > 25) return fail('Disconnesso: ricarica la pagina');
+  status('Riconnessione alla TV…');
+  setTimeout(() => connect(room, name), 2000);
+}
 function status(t) { $('status').textContent = t; }
 function tip(t) { $('tip').textContent = t; }
 
@@ -177,20 +195,54 @@ function onData(m) {
   if (m.t === 'welcome') {
     document.documentElement.style.setProperty('--c', m.color);
     $('who').textContent = m.name; $('join').hidden = true; $('pad').hidden = false;
-    joined = true; shirt = m.color; drawPrev();
+    joined = true; shirt = m.color; drawPrev(); setGame(m.game || 'bowling');
     $('lname').hidden = $('lroom').hidden = true; $('go').textContent = 'Salva personaggio';
-    if (!hasMotion) setTimeout(() => { if (!hasMotion) tip('Sensori non disponibili: tieni premuto e scorri verso l\'alto per lanciare.'); }, 1500);
+    if (!hasMotion) setTimeout(() => { if (!hasMotion) tip(game === 'pingpong' ? 'Sensori non disponibili: tocca il cerchio per colpire (scorri in su per un colpo forte).' : 'Sensori non disponibili: tieni premuto e scorri verso l\'alto per lanciare.'); }, 1500);
   }
   if (m.t === 'lobby') { status('In attesa degli altri giocatori…'); $('start').hidden = false; $('edit').hidden = false; $('throw').disabled = true; myTurn = false; }
   if (m.t === 'wait') status('Partita in corso: entrerai nella prossima');
   if (m.t === 'turn') {
     $('start').hidden = true; $('edit').hidden = true; myTurn = m.yours; $('throw').disabled = !m.yours;
-    status(m.yours ? `Tocca a te! · Frame ${m.frame}` : `Tocca a ${m.name}…`);
+    status(game === 'pingpong' ? 'Partita iniziata!' : m.yours ? `Tocca a te! · Frame ${m.frame}` : `Tocca a ${m.name}…`);
     if (m.yours) { vib([80, 60, 80]); setAim(0); setDir(0); }
   }
+  if (m.t === 'pp') { status(m.state === 'serve' ? 'Tocca a te battere: fai lo swing!' : 'Gioca!'); if (m.state === 'serve') vib([60, 40, 60]); }
   if (m.t === 'result') { status(m.text); if (m.big) vib([60, 40, 60, 40, 200]); }
 }
 $('start').onclick = () => conn && conn.send({ t: 'start' });
+
+/* --- ping pong: il telefono è la racchetta --- */
+function setGame(g) {
+  game = g;
+  const pp = g === 'pingpong';
+  $('racket').hidden = !pp; $('aim').hidden = $('dir').hidden = $('throw').hidden = pp;
+  tip(pp ? 'Il personaggio si sposta da solo: tu pensa al tempo! Prima = incrociato, dopo = lungolinea. Ruota il polso per dare effetto.' : 'Ruota il polso durante il rilascio per dare effetto alla palla.');
+}
+let swPeak = 0, swG = 0, swN = 0, swLast = 0, swOn = false;
+function sendSwing(power, spin) {
+  const n = performance.now();
+  if (game !== 'pingpong' || !conn || n - swLast < 330) return;
+  swLast = n; conn.send({ t: 'swing', power, spin });
+  vib(25); $('racket').classList.add('hit'); setTimeout(() => $('racket').classList.remove('hit'), 150);
+}
+addEventListener('devicemotion', e => {
+  if (game !== 'pingpong') return;
+  const r = e.rotationRate; if (!r || r.alpha === null) return;
+  const mag = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0);
+  if (mag > 260) { swOn = true; swPeak = Math.max(swPeak, mag); swG += r.gamma || 0; swN++; }
+  else if (swOn && mag < 140) {
+    swOn = false;
+    sendSwing(Math.max(.15, Math.min(1, (swPeak - 260) / 900)), Math.max(-1, Math.min(1, swG / swN / 300)));
+    swPeak = swG = swN = 0;
+  }
+});
+// senza sensori: tocca (o scorri verso l'alto per un colpo forte)
+let rk0 = null;
+$('racket').addEventListener('pointerdown', e => { rk0 = { y: e.clientY, x: e.clientX, t: performance.now() }; });
+$('racket').addEventListener('pointerup', e => {
+  if (!rk0) return; const dy = rk0.y - e.clientY, dx = e.clientX - rk0.x; rk0 = null;
+  sendSwing(dy > 40 ? Math.min(1, .55 + dy / 400) : .6, Math.max(-1, Math.min(1, dx / 120)));
+});
 
 /* --- mira --- */
 let aim = 0, dir = 0, lastAimSend = 0;

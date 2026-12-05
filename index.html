@@ -37,6 +37,7 @@
   @keyframes pop{0%{opacity:0;transform:scale(.3) rotate(-6deg)}12%{opacity:1;transform:scale(1.12) rotate(2deg)}20%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:scale(1.05)}}
   #hint{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);padding:12px 24px;font-size:20px;display:none;white-space:nowrap}
   #hint b{color:#ffd36e}
+  a.g{color:inherit;text-decoration:none;cursor:pointer}a.g:hover{opacity:.9}
   #meter{position:fixed;right:40px;bottom:120px;width:26px;height:240px;display:none;padding:4px}
   #meter div{position:absolute;bottom:4px;left:4px;right:4px;border-radius:12px;background:linear-gradient(#ff4f6d,#ffd36e,#22c55e)}
 </style>
@@ -55,7 +56,7 @@
 
 <div id="lobby" class="glass">
   <h1>Isola Strike</h1>
-  <div class="games"><div class="g on">🎳<b>Bowling</b></div><div class="g">🏓<b>Ping pong</b><i>in arrivo</i></div><div class="g">🏐<b>Pallavolo</b><i>in arrivo</i></div></div>
+  <div class="games"><div class="g on">🎳<b>Bowling</b></div><a class="g" data-href="pingpong.html">🏓<b>Ping pong</b></a><div class="g">🏐<b>Pallavolo</b><i>in arrivo</i></div></div>
   <div class="sub">Inquadra il QR col telefono per entrare</div>
   <img id="qr" alt="QR code">
   <div id="code">····</div>
