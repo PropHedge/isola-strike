@@ -7,8 +7,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796508961';
-import { leaderOf, sendRoles, goTo } from './lead.js?v=1796508961';
+import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509132';
+import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509132';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
@@ -605,6 +605,8 @@ function updateCompetitor(c, dt, now) {
     c.mats = [];
     if (!c.depth) { const ms = []; m.root.traverse(o => { if (o.isMesh && !o.userData.paddle) ms.push(o); }); c.depth = ms.map(o => { const d = new THREE.Mesh(o.geometry, DEPTH_MAT); d.renderOrder = 999; d.userData.depth = true; o.add(d); return d; }); }
     c.depth.forEach(d => d.visible = ghost);
+    // racchetta sempre visibile sopra il proprio giocatore trasparente (come sulla Wii)
+    c.paddle.traverse(o => { if (o.isMesh) { o.renderOrder = ghost ? 1000 : 0; (Array.isArray(o.material) ? o.material : [o.material]).forEach(mt => { mt.depthTest = !ghost; mt.transparent = ghost; mt.needsUpdate = true; }); } });
     m.root.traverse(o => { if (o.isMesh && !o.userData.paddle && !o.userData.depth) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .55 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
   }
   c.cool -= dt;
@@ -676,28 +678,29 @@ function updateCompetitor(c, dt, now) {
     _tip.set(0, -1, 0).applyQuaternion(_pq);                          // verso la punta
     _nrm.set(0, 0, 1).applyQuaternion(_pq); if (_nrm.z < 0) _nrm.negate();   // faccia rivolta verso la rete
     c.sideX = lerp(c.sideX ?? -.3, _tip.x + _nrm.x * .3, 1 - Math.exp(-dt * 6));   // < 0: racchetta a destra = dritto
-    // mano: si sposta verso dove punta la racchetta (dritto a destra, rovescio davanti al corpo)
+    // come sul telecomando: il manico resta fermo davanti al petto, la racchetta ruota liberamente intorno al manico
     c.vy = lerp(c.vy || 0, dt > 0 ? (_tip.y - (c.ptY ?? _tip.y)) / dt : 0, .5); c.ptY = _tip.y;
-    _hv.set(-.2 + _tip.x * .42 - _nrm.x * .18, 1.0 + _tip.y * .3, .3 + _tip.z * .2 + Math.max(0, _nrm.z) * .06);
-    _hv.y = clamp(_hv.y, .55, 1.6); _hv.x = clamp(_hv.x, -.7, .38);
-    m.hips.rotation.y = clamp(-(_hv.x + .2) * 1.1, -.75, .75);        // il busto ruota con il braccio
+    _hv.set(-.04, 1.13, .36);                                           // punto fisso del manico (davanti al petto)
+    m.hips.rotation.y = clamp(Math.atan2(_nrm.x, Math.max(.2, _nrm.z)) * .25, -.3, .3);   // il busto accompagna appena
     m.head.rotation.y = -m.hips.rotation.y * .7;
-    // avambraccio: dal gomito alla mano, in linea con il manico ma meno ripido (polso)
-    _fv.copy(_tip).multiplyScalar(.6).add(_ev.set(0, .05, .55)).normalize();
     // passa al sistema delle anche
     _hq.copy(m.hips.quaternion).invert();
     _hv.sub(m.hips.position).applyQuaternion(_hq);
-    _fv.applyQuaternion(_hq);
     _pq.premultiply(_hq);
-    // gomito = mano - avambraccio; la spalla raggiunge il gomito con il braccio (lunghezza fissa)
-    _dv.copy(_hv).addScaledVector(_fv, -.27).sub(Ra.piv.position);
-    if (_dv.lengthSq() < 1e-4) _dv.set(0, -1, .2);
-    _dv.normalize();
-    Ra.piv.quaternion.setFromUnitVectors(_down, _dv);
+    // IK a due ossa: spalla -> gomito -> mano (fissa), gomito verso il basso e all'esterno
+    const A = .29, Bf = .27;
+    _dv.copy(_hv).sub(Ra.piv.position);
+    const d = clamp(_dv.length(), .08, A + Bf - .002); _dv.normalize();
+    const along = (A * A - Bf * Bf + d * d) / (2 * d), hgt = Math.sqrt(Math.max(0, A * A - along * along));
+    _ev.set(-.55, -1, -.15); _ev.addScaledVector(_dv, -_ev.dot(_dv)).normalize();   // direzione del gomito
+    _tw.copy(Ra.piv.position).addScaledVector(_dv, along).addScaledVector(_ev, hgt);   // posizione del gomito
+    _fv.copy(_tw).sub(Ra.piv.position).normalize();
+    Ra.piv.quaternion.setFromUnitVectors(_down, _fv);
+    _fv.copy(_hv).sub(_tw).normalize();                                 // avambraccio: gomito -> mano
     _fq.setFromUnitVectors(_down, _fv);
     Ra.elbow.quaternion.copy(Ra.piv.quaternion).invert().multiply(_fq);
     c.paddle.position.set(0, .01, 0);
-    c.paddle.quaternion.copy(_fq).invert().multiply(_pq);
+    c.paddle.quaternion.copy(_fq).invert().multiply(_pq);               // orientamento racchetta = telefono, 1:1
   }
   // in battuta tiene la pallina nella mano sinistra; col telefono la lanci alzandolo, poi colpisci
   if (S.mode === 'serve' && S.comp[S.server] === c && ball.held) {
