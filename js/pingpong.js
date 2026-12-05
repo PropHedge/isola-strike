@@ -7,8 +7,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509493';
-import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509493';
+import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509815';
+import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509815';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
@@ -238,6 +238,9 @@ function makePaddle(color) {
   const blade = new THREE.Mesh(new THREE.CylinderGeometry(.085, .085, .012, 28), [
     new THREE.MeshStandardMaterial({ color: 0xc8955c }), new THREE.MeshStandardMaterial({ color }), new THREE.MeshStandardMaterial({ color: 0x1a1a1a })]);
   blade.rotation.x = Math.PI / 2; blade.position.y = -.17; blade.scale.set(1, 1, 1.1); g.add(blade);
+  // bordo bianco: la racchetta si distingue sempre dal tavolo e dal corpo
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(.087, .009, 8, 36), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .4, emissive: 0x333333 }));
+  rim.position.y = -.17; rim.scale.set(1, 1.1, 1); g.add(rim);
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.userData.paddle = true; } });
   return g;
 }
@@ -696,7 +699,7 @@ function updateCompetitor(c, dt, now) {
       }
       _re.set(pitch, yaw, roll, 'YXZ'); _rq.setFromEuler(_re);
     }
-    c.rkQ = c.rkQ || _rq.clone(); c.rkQ.slerp(_rq, 1 - Math.exp(-dt * (tracking ? 30 : 22)));
+    c.rkQ = c.rkQ || _rq.clone(); c.rkQ.slerp(_rq, 1 - Math.exp(-dt * (tracking ? 40 : 22)));
     _pq.copy(c.rkQ).multiply(_pq0);                                   // orientamento racchetta (sistema del personaggio)
     _tip.set(0, -1, 0).applyQuaternion(_pq);                          // verso la punta
     _nrm.set(0, 0, 1).applyQuaternion(_pq); if (_nrm.z < 0) _nrm.negate();   // faccia rivolta verso la rete
@@ -715,7 +718,9 @@ function updateCompetitor(c, dt, now) {
     _dv.copy(_hv).sub(Ra.piv.position);
     const d = clamp(_dv.length(), .08, A + Bf - .002); _dv.normalize();
     const along = (A * A - Bf * Bf + d * d) / (2 * d), hgt = Math.sqrt(Math.max(0, A * A - along * along));
-    _ev.set(-.55, -1, -.15); _ev.addScaledVector(_dv, -_ev.dot(_dv)).normalize();   // direzione del gomito
+    // gomito dietro al manico: l'avambraccio resta in linea con la racchetta (presa naturale), un po' verso il basso e all'esterno
+    _ev.copy(_tip).applyQuaternion(_hq).multiplyScalar(-1.3).add(_tw.set(-.3, -.55, -.1));
+    _ev.addScaledVector(_dv, -_ev.dot(_dv)); if (_ev.lengthSq() < 1e-4) _ev.set(-.5, -1, 0); _ev.normalize();
     _tw.copy(Ra.piv.position).addScaledVector(_dv, along).addScaledVector(_ev, hgt);   // posizione del gomito
     _fv.copy(_tw).sub(Ra.piv.position).normalize();
     Ra.piv.quaternion.setFromUnitVectors(_down, _fv);

@@ -415,27 +415,61 @@ let q0 = null, rkQ = [0, 0, 0, 1], g0 = null, lastGyro = 0, rkLast = 0, rkCount 
 const qMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 const qRot = (q, v) => { const p = qMul(qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]); return [p[0], p[1], p[2]]; };
 let gNow = null;
+// --- taratura automatica degli assi del giroscopio ---
+// I browser non sono d'accordo su quale campo (alpha/beta/gamma) sia quale asse e con che segno.
+// La gravità invece ha assi affidabili: mentre muovi il telefono provo tutte le 48 combinazioni e tengo quella
+// che spiega meglio come cambia la gravità (dg/dt = -w x g).
+const GMAPS = [];
+for (const p of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) for (let sb = 0; sb < 8; sb++) GMAPS.push({ p, s: [sb & 1 ? -1 : 1, sb & 2 ? -1 : 1, sb & 4 ? -1 : 1] });
+const SPEC = GMAPS.findIndex(m => m.p.join() === '1,2,0' && m.s.join() === '1,1,1');   // x=beta, y=gamma, z=alpha
+let gmap = (() => { const v = +localStorage.getItem('isgyromap2'); return Number.isInteger(v) && v >= 0 && v < 48 && localStorage.getItem('isgyromap2') !== null ? v : SPEC; })();
+let calDone = localStorage.getItem('isgyromap2') !== null;
+const gErr = new Float64Array(48); let gWin = null, gWinT = 0, gWinN = 0;
+const gwq = GMAPS.map(() => [0, 0, 0, 1]);
+const mapW = (raw, i) => { const m = GMAPS[i]; return [m.s[0] * raw[m.p[0]], m.s[1] * raw[m.p[1]], m.s[2] * raw[m.p[2]]]; };
+const qStep = (q, w, dt) => { const a = Math.hypot(...w), h = a * dt / 2; if (a < 1e-6) return q; const s = Math.sin(h) / a; return qMul(q, [w[0] * s, w[1] * s, w[2] * s, Math.cos(h)]); };
+function gyroCalib(raw, dt, now) {
+  if (calDone || !gNow) return;
+  const m = Math.hypot(...gNow), ok = m > 8.6 && m < 11;
+  if (!gWin) { if (ok) { gWin = gNow.map(v => v / m); gWinT = now; for (let i = 0; i < 48; i++) gwq[i] = [0, 0, 0, 1]; } return; }
+  for (let i = 0; i < 48; i++) gwq[i] = qStep(gwq[i], mapW(raw, i), dt);
+  if (now - gWinT < 150) return;
+  const ang = 2 * Math.acos(Math.min(1, Math.abs(gwq[SPEC][3])));
+  if (ok && ang > .15 && ang < 1.5) {
+    const ge = gNow.map(v => v / m);
+    for (let i = 0; i < 48; i++) { const q = gwq[i], pr = qRot([-q[0], -q[1], -q[2], q[3]], gWin); gErr[i] += (ge[0] - pr[0]) ** 2 + (ge[1] - pr[1]) ** 2 + (ge[2] - pr[2]) ** 2; }
+    gWinN++;
+    if (gWinN >= 18) {
+      const ord = [...gErr.keys()].sort((a, b) => gErr[a] - gErr[b]);
+      if (gErr[ord[0]] < gErr[ord[1]] * .55) { gmap = ord[0]; calDone = true; localStorage.setItem('isgyromap2', String(gmap)); rkQ = [0, 0, 0, 1]; tip('Sensori tarati ✔ Punta verso la TV e tocca per centrare.'); vib([30, 40, 30]); }
+      else if (gWinN > 60) { gErr.fill(0); gWinN = 0; }
+    }
+  }
+  gWin = null;
+}
 addEventListener('devicemotion', e => {
   if (game !== 'pingpong') return;
   const g = e.accelerationIncludingGravity;
   if (g && g.x !== null) gNow = [g.x, g.y, g.z];
   const r = e.rotationRate; if (!r || r.alpha === null) return;
   const now = performance.now(), dt = lastGyro ? Math.min(.05, (now - lastGyro) / 1000) : 0; lastGyro = now;
-  if (!q0 || !dt) return;
-  const D = Math.PI / 180;
-  let wx = (r.beta || 0) * D, wy = (r.gamma || 0) * D, wz = (r.alpha || 0) * D;   // assi del telefono: x destra, y punta, z schermo
+  if (!dt) return;
+  const D = Math.PI / 180, raw = [(r.alpha || 0) * D, (r.beta || 0) * D, (r.gamma || 0) * D];
+  gyroCalib(raw, dt, now);
+  if (!q0) return;
+  let [wx, wy, wz] = mapW(raw, gmap);                       // assi del telefono: x destra, y punta, z schermo
   // correzione con la gravità (solo se il telefono non sta accelerando molto)
   if (gNow && g0) {
     const m = Math.hypot(...gNow);
     if (m > 8.3 && m < 11.3) {
       const a = gNow.map(v => v / m), v = qRot([-rkQ[0], -rkQ[1], -rkQ[2], rkQ[3]], g0);
       const ex = a[1] * v[2] - a[2] * v[1], ey = a[2] * v[0] - a[0] * v[2], ez = a[0] * v[1] - a[1] * v[0];
-      wx += ex * 1.2; wy += ey * 1.2; wz += ez * 1.2;
+      const k = calDone ? .5 : .15; wx += ex * k; wy += ey * k; wz += ez * k;
     }
   }
   const w = Math.hypot(wx, wy, wz), h = w * dt / 2;
   if (w > 1e-6) { const s = Math.sin(h) / w; rkQ = qMul(rkQ, [wx * s, wy * s, wz * s, Math.cos(h)]); const n = Math.hypot(...rkQ); rkQ = rkQ.map(c => c / n); }
-  if (conn && now - rkLast > 33) {
+  if (conn && now - rkLast > 20) {
     rkLast = now; rkCount++;
     conn.send({ t: 'rk', q: rkQ.map(v => Math.round(v * 1000) / 1000) });
   }
@@ -443,7 +477,7 @@ addEventListener('devicemotion', e => {
 setInterval(() => {
   rkRate = rkCount; rkCount = 0;
   if (game !== 'pingpong' || !q0) return;
-  $('calib').textContent = rkRate > 5 ? `📡 Racchetta collegata ✔ · tocca per ricentrare` : '⚠️ Nessun dato dai sensori di movimento: consenti i sensori per questo sito nelle impostazioni del browser e riapri la pagina.';
+  $('calib').textContent = rkRate > 5 ? (calDone ? `📡 Racchetta collegata ✔ · tocca per ricentrare` : `🔄 Taratura: ruota il telefono in tutte le direzioni per qualche secondo`) : '⚠️ Nessun dato dai sensori di movimento: consenti i sensori per questo sito nelle impostazioni del browser e riapri la pagina.';
 }, 1000);
 $('racket').addEventListener('pointerdown', () => {
   q0 = true; rkQ = [0, 0, 0, 1];

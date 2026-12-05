@@ -1,6 +1,6 @@
 // Service worker: il telecomando si apre anche con rete scarsa.
 // Prima prova la rete (così ricevi sempre gli aggiornamenti), se manca usa la copia salvata.
-const CACHE = 'isola-strike-v3';
+const CACHE = 'isola-strike-v4';
 const CORE = ['controller.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-180.png', 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
