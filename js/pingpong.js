@@ -242,6 +242,8 @@ function makePaddle(color) {
   return g;
 }
 // side: +1 = lato vicino alla telecamera (z positivo), -1 = lato lontano
+const _rq = new THREE.Quaternion(), _hv = new THREE.Vector3(), _ev = new THREE.Vector3(), _tw = new THREE.Vector3(), _dv = new THREE.Vector3(), _down = new THREE.Vector3(0, -1, 0);
+const _pq0 = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - .25, 0, 0));   // racchetta a riposo: punta in alto, faccia verso la rete
 const DEPTH_MAT = new THREE.MeshBasicMaterial({ colorWrite: false });
 function makeCompetitor(p, side, isAI) {
   const c = { p, side, isAI, name: p ? p.name : 'CPU', color: p ? p.color : CPU_COLOR, x: 0, swingT: -1, swingKind: 'fore', pts: 0, cool: 0, react: '' };
@@ -388,8 +390,10 @@ function swingFrom(c, power, spin, kind) {
   if (!c || c.cool > 0) return;
   initAudio();
   power = clamp(+power || 0, 0, 1); spin = clamp(+spin || 0, -1, 1);
+  if (c.trk && (kind === 'fore' || kind === 'back' || !kind)) kind = c.sideX < -.12 ? 'fore' : 'back';
   startSwingAnim(c, kind);
-  if (S.mode === 'serve' && S.comp[S.server] === c) { S.serveReq = { c, power, spin, at: S.clock + .11 }; return; }
+  if (S.mode === 'serve' && S.comp[S.server] === c) {
+    if (c.trk) { if (c.tossT == null) return; const tt = S.clock - c.tossT; if (tt < .25) return; c.tossT = null; } S.serveReq = { c, power, spin, at: S.clock + .11 }; return; }
   if (S.mode !== 'rally' || ball.hitter === c.side || c.hitDone) return;
   const pr = ball.pred;
   if (!pr || !pr.valid) return;                       // pallina fuori: meglio lasciarla
@@ -497,7 +501,7 @@ function nextServe() {
   S.comp.forEach(k => { k.react = ''; k.hitDone = false; k.aiAt = null; });
   ball.fire = false;
   if (!c.isAI) {
-    $('hint').innerHTML = `Battuta di <b style="color:${c.color}">${c.name}</b> — fai lo swing per servire<br><small>Tastiera: Spazio dritto · Shift taglio · E pallonetto · colpisci quando l'anello verde si chiude</small>`;
+    $('hint').innerHTML = `Battuta di <b style="color:${c.color}">${c.name}</b> — alza il telefono per lanciare la pallina, poi colpisci<br><small>Tastiera: Spazio dritto · Shift taglio · E pallonetto · colpisci quando l'anello verde si chiude</small>`;
     $('hint').style.display = 'block';
     if (c.p) send(c.p, { t: 'pp', state: 'serve' });
   } else $('hint').style.display = 'none';
@@ -616,23 +620,48 @@ function updateCompetitor(c, dt, now) {
     m.head.rotation.y = -m.hips.rotation.y * .7;               // lo sguardo resta sulla pallina
     if (k >= 1) c.swingT = -1;
   }
-  // racchetta che segue il telefono in tempo reale (come col telecomando): sostituisce l'animazione del braccio
-  if (c.rk && performance.now() - c.rk.at < 300 && (S.mode === 'rally' || S.mode === 'serve')) {
-    c.rkS = lerp(c.rkS ?? 0, clamp(c.rk.y / 70, -1.6, 1.6), 1 - Math.exp(-dt * 25));
-    c.rkP = lerp(c.rkP ?? 0, clamp(c.rk.p / 80, -1.2, 1.2), 1 - Math.exp(-dt * 25));
-    const sw = c.rkS, up = c.rkP;
-    m.hips.rotation.y = sw * .45;
-    Ra.piv.rotation.set(-.35 - sw * .75 - up * .9, 0, -.28 - Math.max(0, -sw) * .7);
-    Ra.elbow.rotation.x = -1.5 - Math.max(0, sw) * .35;
-    c.rkR = lerp(c.rkR ?? 0, clamp(c.rk.r / 70, -1.3, 1.3), 1 - Math.exp(-dt * 25));
-    c.paddle.rotation.y = sw * .4 + c.rkR;               // faccia della racchetta aperta/chiusa come il telefono
-    m.head.rotation.y = -m.hips.rotation.y * .7;
+  // racchetta 1:1 col telefono (come col telecomando con sensore di movimento):
+  // l'orientamento del telefono diventa l'orientamento della racchetta, il braccio la segue con una IK a due ossa
+  const tracking = c.rk && performance.now() - c.rk.at < 400 && (S.mode === 'rally' || S.mode === 'serve');
+  if (tracking !== !!c.trk) {
+    c.trk = tracking;
+    (tracking ? m.root : Ra.hand).add(c.paddle);
+    if (!tracking) { c.paddle.position.set(0, .01, 0); c.paddle.rotation.set(-.25, 0, 0); }
   }
-  // in battuta tiene la pallina nella mano sinistra e la fa rimbalzare
+  if (tracking) {
+    const q = c.rk.q;
+    _rq.set(-q[0], q[1], -q[2], q[3]).normalize();          // assi del telefono -> assi del personaggio
+    c.rkQ = c.rkQ || _rq.clone(); c.rkQ.slerp(_rq, 1 - Math.exp(-dt * 30));
+    // mano: davanti al gomito, ruotata insieme al telefono
+    _hv.set(0, 0, .4).applyQuaternion(c.rkQ).add(_ev.set(-.2, 1.02, .08));
+    _hv.y = Math.max(.45, _hv.y); _hv.z = Math.max(-.15, _hv.z);
+    c.sideX = lerp(c.sideX ?? -.2, _hv.x, 1 - Math.exp(-dt * 4));   // da che parte tieni la racchetta (dritto / rovescio)
+    m.hips.rotation.y = clamp(-(_hv.x + .2) * .9, -.7, .7);
+    m.head.rotation.y = -m.hips.rotation.y * .7;
+    // racchetta: manico nella mano, punta verso l'alto a riposo
+    c.paddle.position.copy(_hv);
+    c.paddle.quaternion.copy(c.rkQ).multiply(_pq0);
+    // IK del braccio destro
+    m.root.updateMatrixWorld(true);
+    _tw.copy(_hv); m.root.localToWorld(_tw); m.hips.worldToLocal(_tw);
+    _dv.copy(_tw).sub(Ra.piv.position);
+    const A = .29, B = .29, d = clamp(_dv.length(), .12, A + B - .005);
+    _dv.normalize();
+    const bend = Math.PI - Math.acos(clamp((A * A + B * B - d * d) / (2 * A * B), -1, 1));
+    const al = Math.acos(clamp((A * A + d * d - B * B) / (2 * A * d), -1, 1));
+    Ra.piv.quaternion.setFromUnitVectors(_down, _dv); Ra.piv.rotateX(al);
+    Ra.elbow.rotation.set(-bend, 0, 0);
+  }
+  // in battuta tiene la pallina nella mano sinistra; col telefono la lanci alzandolo, poi colpisci
   if (S.mode === 'serve' && S.comp[S.server] === c && ball.held) {
     La.piv.rotation.set(-.7, 0, .15); La.elbow.rotation.x = -.9;
     m.root.updateMatrixWorld(true); La.hand.getWorldPosition(_hp);
-    ball.p.set(_hp.x, _hp.y + .05 + Math.abs(Math.sin(t * 3)) * .25, _hp.z);
+    if (c.tossT != null) {
+      const tt = S.clock - c.tossT;
+      La.piv.rotation.set(-2.2, 0, .1); La.elbow.rotation.x = -.2;
+      ball.p.set(_hp.x, 1.2 + 3.1 * tt - 4.9 * tt * tt, _hp.z);
+      if (tt > .75) c.tossT = null;                          // non hai colpito: la pallina torna in mano
+    } else ball.p.set(_hp.x, _hp.y + .05 + (tracking ? 0 : Math.abs(Math.sin(t * 3)) * .25), _hp.z);
   }
   // reazioni
   if ((S.mode === 'point' || S.mode === 'over') && c.react) {
@@ -689,7 +718,8 @@ function openRoom() {
       else if (m.t === 'pick' && me && me === leaderOf(S.players.concat(S.waiting))) goTo(m.game, room, me);
       else if (m.t === 'avatar' && me) me.avatar = m.avatar;
       else if (m.t === 'start') startGame();
-      else if (m.t === 'rk') { const c = S.comp.find(k => k.p === me); if (c && !c.isAI) c.rk = { y: +m.y || 0, p: +m.p || 0, r: +m.r || 0, at: performance.now() }; }
+      else if (m.t === 'toss') { const c = S.comp.find(k => k.p === me); if (c && S.mode === 'serve' && S.comp[S.server] === c && c.tossT == null) { c.tossT = S.clock; } }
+      else if (m.t === 'rk') { const c = S.comp.find(k => k.p === me); if (c && !c.isAI) if (Array.isArray(m.q) && m.q.length === 4 && m.q.every(Number.isFinite)) c.rk = { q: m.q, at: performance.now() }; }
       else if (m.t === 'swing' || m.t === 'throw') {
         const c = S.comp.find(k => k.p === me);
         if (c && !c.isAI) swingFrom(c, m.power, m.spin, ['fore', 'back', 'chop', 'lob'].includes(m.kind) ? m.kind : undefined);

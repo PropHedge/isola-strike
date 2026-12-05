@@ -351,7 +351,7 @@ function setGame(g) {
   const pp = g === 'pingpong';
   $('racket').hidden = !pp; $('aim').hidden = $('dir').hidden = $('throw').hidden = pp || g === 'hub';
   if (pp) calibMsg();
-  tip(pp ? 'Il personaggio si sposta da solo: tu pensa al tempo! Prima = incrociato, dopo = lungolinea. Ruota il polso per dare effetto.' : 'Ruota il polso durante il rilascio per dare effetto alla palla.');
+  tip(pp ? 'Tieni il telefono dritto come una racchetta e tocca lo schermo per centrarla. Battuta: alza il telefono per lanciare la pallina, poi colpisci. Racchetta a destra = dritto, a sinistra = rovescio; swing verso l'alto = effetto in avanti, verso il basso = taglio.' : 'Ruota il polso durante il rilascio per dare effetto alla palla.');
 }
 // Riconosce il colpo dal movimento, come col telecomando della Wii.
 // Telefono tenuto come una racchetta (schermo di lato): lo swing orizzontale ruota attorno all'asse lungo
@@ -396,15 +396,33 @@ addEventListener('devicemotion', e => {
     if (mag < 110) swOn = false;
   }
   prevMag = mag;
-  // racchetta in tempo reale: integra la rotazione del telefono (con ritorno lento al centro) e la manda alla TV
-  const ch = cal ? cal.h : 1, cv = cal ? cal.v : 1, leak = Math.exp(-dt * .9);
-  RY = Math.max(-140, Math.min(140, (RY + (r.gamma || 0) * dt * ch) * leak));
-  RP = Math.max(-100, Math.min(100, (RP + (r.alpha || 0) * dt * cv) * leak));
-  RR = Math.max(-90, Math.min(90, (RR + (r.beta || 0) * dt) * leak));
-  const n = performance.now();
-  if (conn && n - rkLast > 33) { rkLast = n; conn.send({ t: 'rk', y: Math.round(RY), p: Math.round(RP), r: Math.round(RR) }); }
+  // lancio della pallina in battuta: alza il telefono di scatto (accelerazione verso l'alto, poca rotazione)
+  const g = e.accelerationIncludingGravity;
+  if (g && g.x !== null) {
+    const lift = Math.hypot(g.x, g.y, g.z) - 9.81;
+    if (lift > 5.5 && mag < 140 && performance.now() - tossLast > 900) { tossLast = performance.now(); conn && conn.send({ t: 'toss' }); vib(15); }
+  }
 });
-let RY = 0, RP = 0, RR = 0, rkLast = 0;
+let tossLast = 0;
+// racchetta 1:1: orientamento del telefono rispetto alla posizione "di riposo" (tocca lo schermo per ricentrare)
+let q0 = null, qNow = null, rkLast = 0;
+function eulerQ(a, b, g) {                                   // deviceorientation (ZXY) -> quaternione
+  const d = Math.PI / 360, cz = Math.cos(a * d), sz = Math.sin(a * d), cx = Math.cos(b * d), sx = Math.sin(b * d), cy = Math.cos(g * d), sy = Math.sin(g * d);
+  return [sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz, cx * cy * sz + sx * sy * cz, cx * cy * cz - sx * sy * sz];
+}
+const qMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+addEventListener('deviceorientation', e => {
+  if (game !== 'pingpong' || e.alpha === null) return;
+  qNow = eulerQ(e.alpha, e.beta, e.gamma);
+  if (!q0) q0 = qNow;
+  const n = performance.now();
+  if (conn && n - rkLast > 33) {
+    rkLast = n;
+    const r = qMul([-q0[0], -q0[1], -q0[2], q0[3]], qNow);  // rotazione relativa, nel sistema del telefono a riposo
+    conn.send({ t: 'rk', q: r.map(v => Math.round(v * 1000) / 1000) });
+  }
+});
+$('racket').addEventListener('pointerdown', () => { if (qNow) { q0 = qNow; tip('Racchetta centrata ✔'); vib(20); } });
 // solo se il telefono non ha sensori: tocca il cerchio per colpire
 $('shot').addEventListener('pointerdown', e => { if (!hasMotion) { e.preventDefault(); sendSwing(.7, .25, 'fore'); } });
 </script>
