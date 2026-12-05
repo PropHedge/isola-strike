@@ -363,7 +363,7 @@ let swOn = false, swLast = 0, H = 0, V = 0, peak = 0, prevMag = 0, sent = false;
 const SHOT = { fore: '🏓 DRITTO', back: '🔄 ROVESCIO', chop: '✂️ TAGLIO', lob: '🌈 PALLONETTO' };
 function calibMsg() {
   const el = $('calib');
-  if (!q0) { el.innerHTML = '👉 <b>Punta il telefono verso lo schermo</b><br>(come un telecomando, schermo verso l'alto)<br>e <b>TOCCA QUI</b> per centrare la racchetta'; el.classList.add('big'); }
+  if (!q0) { el.innerHTML = '👉 <b>Punta il telefono verso lo schermo</b><br>(come un telecomando, schermo rivolto in su)<br>e <b>TOCCA QUI</b> per centrare la racchetta'; el.classList.add('big'); }
   else { el.textContent = 'Racchetta centrata ✔ · tocca di nuovo per ricentrare'; el.classList.remove('big'); }
 }
 function sendSwing(power, spin, kind) {
