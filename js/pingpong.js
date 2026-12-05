@@ -242,13 +242,14 @@ function makePaddle(color) {
   return g;
 }
 // side: +1 = lato vicino alla telecamera (z positivo), -1 = lato lontano
+const DEPTH_MAT = new THREE.MeshBasicMaterial({ colorWrite: false });
 function makeCompetitor(p, side, isAI) {
   const c = { p, side, isAI, name: p ? p.name : 'CPU', color: p ? p.color : CPU_COLOR, x: 0, swingT: -1, swingKind: 'fore', pts: 0, cool: 0, react: '' };
   c.mii = makeMii(p ? p.avatar : { corpo: 'M', hair: 'spettinati', hairColor: '#b9b9b9', skin: 'ambrata', baffi: true }, c.color, { sport: true });
   c.mii.root.scale.setScalar(MII_S);
   const paddle = makePaddle(c.color === CPU_COLOR ? '#d61f2c' : c.color);
-  paddle.position.set(0, c.mii.handY + .02, .02); paddle.rotation.x = -.3;
-  c.mii.arms[0].piv.add(paddle); c.paddle = paddle;
+  paddle.position.set(0, .01, 0); paddle.rotation.x = -.25;
+  c.mii.arms[0].hand.add(paddle); c.paddle = paddle;
   scene.add(c.mii.root);
   return c;
 }
@@ -555,7 +556,9 @@ function updateCompetitor(c, dt, now) {
   if (c.ghost !== ghost) {
     c.ghost = ghost;
     c.mats = [];
-    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .5 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
+    if (!c.depth) { const ms = []; m.root.traverse(o => { if (o.isMesh) ms.push(o); }); c.depth = ms.map(o => { const d = new THREE.Mesh(o.geometry, DEPTH_MAT); d.renderOrder = 999; o.add(d); return d; }); }
+    c.depth.forEach(d => d.visible = ghost);
+    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .55 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
   }
   c.cool -= dt;
   // si sposta da solo verso la pallina (come nel gioco originale), più lento in battuta
@@ -568,29 +571,65 @@ function updateCompetitor(c, dt, now) {
   const moving = Math.abs(dx) > .03;
   m.root.position.set(c.x, 0, side * (TL + HIT_D + .25));
   m.root.rotation.y = side > 0 ? Math.PI : 0;
-  // posizione di attesa: gambe larghe e piegate, racchetta avanti
-  m.hips.position.y -= .05; m.hips.rotation.x = .25;
-  m.legs[0].rotation.z = -.18; m.legs[1].rotation.z = .18;
-  if (moving) { m.legs[0].rotation.x = Math.sin(t * 22) * .4; m.legs[1].rotation.x = -Math.sin(t * 22) * .4; }
-  const [Ra, La] = m.arms;
-  Ra.piv.rotation.set(-.9, 0, -.5); La.piv.rotation.set(-.6, 0, .4);
-  m.head.rotation.x = -.2;
+  // posizione di attesa: ginocchia piegate, busto in avanti, racchetta davanti al petto
+  const [Ra, La] = m.arms, [Lr, Ll] = m.legs;
+  const vx = dt > 0 ? (c.x - (c.px ?? c.x)) / dt : 0; c.px = c.x;
+  c.stepPh = (c.stepPh || 0) + Math.min(Math.abs(vx), 3) * dt * 9;
+  const step = Math.abs(vx) > .15 ? Math.sin(c.stepPh) : 0;
+  c.bend = lerp(c.bend ?? .5, S.mode === 'rally' || S.mode === 'serve' ? 1 : .35, 1 - Math.exp(-dt * 5));
+  const b = c.bend;
+  m.hips.position.y -= .075 * b + Math.abs(step) * .025; m.hips.rotation.x = .24 * b;
+  m.hips.position.x = Math.sin(t * 1.7) * .008;
+  for (const [L, sgn, ph] of [[Lr, -1, Math.max(0, step)], [Ll, 1, Math.max(0, -step)]]) {
+    L.rotation.x = -.38 * b; L.knee.rotation.x = .72 * b;
+    L.rotation.z = sgn * (.13 + ph * .2);                       // passi laterali (scivolati)
+    L.knee.rotation.x += ph * .25;
+  }
+  Ra.piv.rotation.set(-.35 * b, 0, -.28); Ra.elbow.rotation.x = -1.35 * b - .2;
+  La.piv.rotation.set(-.3 * b, 0, .3); La.elbow.rotation.x = -1.2 * b - .2;
+  Ra.piv.rotation.x += Math.sin(t * 2.2) * .03; La.piv.rotation.x += Math.sin(t * 2.2 + 1) * .03;
+  m.head.rotation.x = -.22 * b;
   if (c.swingT >= 0) {
     c.swingT += dt;
-    const k = clamp(c.swingT / .36, 0, 1);
-    const fore = c.swingKind === 'fore' || c.swingKind === 'lob';
-    // carica -> colpo (contatto a ~0.11 s) -> accompagnamento
-    const tw = k < .25 ? lerp(0, -1, k / .25) : lerp(-1, 1.2, Math.min(1, (k - .25) / .5));
-    m.hips.rotation.y = (fore ? 1 : -1) * tw * .7;
-    Ra.piv.rotation.z = fore ? -1.35 : -.2; Ra.piv.rotation.x = fore ? -.5 - tw * .4 : -1.2 - tw * .3;
-    Ra.piv.rotation.y = fore ? 0 : -tw * .9;
-    if (c.swingKind === 'chop') { m.hips.rotation.y = -.3; Ra.piv.rotation.set(-1.9 + k * 1.6, 0, -.3); }      // taglio dall'alto in basso
-    if (c.swingKind === 'lob') { Ra.piv.rotation.set(.3 - k * 2.8, 0, -.6); m.hips.rotation.x = .1; }          // dal basso verso l'alto
+    const k = clamp(c.swingT / .42, 0, 1);
+    // carica -> colpo (contatto a ~0.11 s) -> accompagnamento -> ritorno
+    const ph = k < .26 ? -Math.sin(k / .26 * Math.PI / 2) : k < .62 ? -1 + 2 * Math.sin((k - .26) / .36 * Math.PI / 2) : 1 - (k - .62) / .38 * .6;
+    const u = (ph + 1) / 2, kind = c.swingKind;
+    if (kind === 'fore') {
+      m.hips.rotation.y = ph * .6;
+      Ra.piv.rotation.set(lerp(.45, -1.25, u), 0, -lerp(1.0, .45, u)); Ra.elbow.rotation.x = lerp(-.35, -1.7, u);
+      La.piv.rotation.set(-.5, 0, lerp(.25, .7, u));
+    } else if (kind === 'back') {
+      m.hips.rotation.y = -ph * .5;
+      Ra.piv.rotation.set(-1.05, 0, lerp(.7, -.85, u)); Ra.elbow.rotation.x = lerp(-2.0, -.45, u);
+      La.piv.rotation.set(-.3, 0, lerp(.6, .2, u));
+    } else if (kind === 'chop') {
+      m.hips.rotation.y = -.2 + ph * .2;
+      Ra.piv.rotation.set(lerp(-2.4, -.25, u), 0, -.35); Ra.elbow.rotation.x = lerp(-1.3, -.35, u);
+    } else {                                                     // pallonetto: dal basso verso l'alto
+      m.hips.rotation.y = ph * .3;
+      Ra.piv.rotation.set(lerp(.55, -2.5, u), 0, -.45); Ra.elbow.rotation.x = lerp(-.3, -.6, u);
+      m.hips.position.y -= (1 - u) * .06;
+    }
+    // peso che passa da dietro a davanti
+    Lr.rotation.x -= u * .15; Ll.rotation.x += (1 - u) * .1;
+    m.head.rotation.y = -m.hips.rotation.y * .7;               // lo sguardo resta sulla pallina
     if (k >= 1) c.swingT = -1;
+  }
+  // racchetta che segue il telefono in tempo reale (come col telecomando): sostituisce l'animazione del braccio
+  if (c.rk && performance.now() - c.rk.at < 300 && (S.mode === 'rally' || S.mode === 'serve')) {
+    c.rkS = lerp(c.rkS ?? 0, clamp(c.rk.y / 70, -1.6, 1.6), 1 - Math.exp(-dt * 25));
+    c.rkP = lerp(c.rkP ?? 0, clamp(c.rk.p / 80, -1.2, 1.2), 1 - Math.exp(-dt * 25));
+    const sw = c.rkS, up = c.rkP;
+    m.hips.rotation.y = sw * .45;
+    Ra.piv.rotation.set(-.35 - sw * .75 - up * .9, 0, -.28 - Math.max(0, -sw) * .7);
+    Ra.elbow.rotation.x = -1.5 - Math.max(0, sw) * .35;
+    c.paddle.rotation.y = sw * .4;
+    m.head.rotation.y = -m.hips.rotation.y * .7;
   }
   // in battuta tiene la pallina nella mano sinistra e la fa rimbalzare
   if (S.mode === 'serve' && S.comp[S.server] === c && ball.held) {
-    La.piv.rotation.set(-1.1, 0, .2);
+    La.piv.rotation.set(-.7, 0, .15); La.elbow.rotation.x = -.9;
     m.root.updateMatrixWorld(true); La.hand.getWorldPosition(_hp);
     ball.p.set(_hp.x, _hp.y + .05 + Math.abs(Math.sin(t * 3)) * .25, _hp.z);
   }
@@ -598,8 +637,8 @@ function updateCompetitor(c, dt, now) {
   if ((S.mode === 'point' || S.mode === 'over') && c.react) {
     const win = S.mode === 'over' ? S.winner === c : c.react === 'happy';
     m.setExpr(win ? 'happy' : 'sad');
-    if (win) { m.root.position.y = Math.abs(Math.sin(t * 6)) * .15; Ra.piv.rotation.set(-2.6, 0, -.3); La.piv.rotation.set(0, 0, 2.5); m.hips.rotation.x = 0; }
-    else { m.head.rotation.x = .45; m.hips.rotation.x = .35; Ra.piv.rotation.set(0, 0, -.1); La.piv.rotation.set(0, 0, .1); }
+    if (win) { m.root.position.y = Math.abs(Math.sin(t * 6)) * .15; Ra.piv.rotation.set(-2.7, 0, -.3); Ra.elbow.rotation.x = -.3; La.piv.rotation.set(0, 0, 2.4); La.elbow.rotation.x = -.6; m.hips.rotation.x = 0; for (const L of m.legs) { L.rotation.x = 0; L.knee.rotation.x = 0; } }
+    else { m.head.rotation.x = .45; m.hips.rotation.x = .35; Ra.piv.rotation.set(0, 0, -.1); La.piv.rotation.set(0, 0, .1); Ra.elbow.rotation.x = La.elbow.rotation.x = -.15; }
   } else m.setExpr(S.mode === 'rally' && ball.hitter !== side ? 'normal' : 'normal');
 }
 
@@ -649,6 +688,7 @@ function openRoom() {
       else if (m.t === 'pick' && me && me === leaderOf(S.players.concat(S.waiting))) goTo(m.game, room, me);
       else if (m.t === 'avatar' && me) me.avatar = m.avatar;
       else if (m.t === 'start') startGame();
+      else if (m.t === 'rk') { const c = S.comp.find(k => k.p === me); if (c && !c.isAI) c.rk = { y: +m.y || 0, p: +m.p || 0, at: performance.now() }; }
       else if (m.t === 'swing' || m.t === 'throw') {
         const c = S.comp.find(k => k.p === me);
         if (c && !c.isAI) swingFrom(c, m.power, m.spin, ['fore', 'back', 'chop', 'lob'].includes(m.kind) ? m.kind : undefined);

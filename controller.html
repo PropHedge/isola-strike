@@ -396,7 +396,14 @@ addEventListener('devicemotion', e => {
     if (mag < 110) swOn = false;
   }
   prevMag = mag;
+  // racchetta in tempo reale: integra la rotazione del telefono (con ritorno lento al centro) e la manda alla TV
+  const ch = cal ? cal.h : 1, cv = cal ? cal.v : 1, leak = Math.exp(-dt * .9);
+  RY = Math.max(-140, Math.min(140, (RY + (r.gamma || 0) * dt * ch) * leak));
+  RP = Math.max(-100, Math.min(100, (RP + (r.alpha || 0) * dt * cv) * leak));
+  const n = performance.now();
+  if (conn && n - rkLast > 33) { rkLast = n; conn.send({ t: 'rk', y: Math.round(RY), p: Math.round(RP) }); }
 });
+let RY = 0, RP = 0, rkLast = 0;
 // solo se il telefono non ha sensori: tocca il cerchio per colpire
 $('shot').addEventListener('pointerdown', e => { if (!hasMotion) { e.preventDefault(); sendSwing(.7, .25, 'fore'); } });
 </script>
