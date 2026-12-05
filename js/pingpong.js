@@ -7,8 +7,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509132';
-import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509132';
+import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509226';
+import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509226';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
@@ -243,7 +243,7 @@ function makePaddle(color) {
 }
 // side: +1 = lato vicino alla telecamera (z positivo), -1 = lato lontano
 const _rq = new THREE.Quaternion(), _hv = new THREE.Vector3(), _ev = new THREE.Vector3(), _tw = new THREE.Vector3(), _dv = new THREE.Vector3(), _down = new THREE.Vector3(0, -1, 0);
-const _pq = new THREE.Quaternion(), _hq = new THREE.Quaternion(), _fq = new THREE.Quaternion(), _tip = new THREE.Vector3(), _nrm = new THREE.Vector3(), _fv = new THREE.Vector3();
+const _re = new THREE.Euler(), _pq = new THREE.Quaternion(), _hq = new THREE.Quaternion(), _fq = new THREE.Quaternion(), _tip = new THREE.Vector3(), _nrm = new THREE.Vector3(), _fv = new THREE.Vector3();
 const _pq0 = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - .25, 0, 0));   // racchetta a riposo: punta in alto, faccia verso la rete
 // indicatore: la TV riceve i movimenti del telefono?
 const linkEl = Object.assign(document.createElement('div'), { id: 'rklink' });
@@ -667,13 +667,36 @@ function updateCompetitor(c, dt, now) {
   }
   // racchetta 1:1 col telefono (come col telecomando con sensore di movimento).
   // Presa naturale: la racchetta prolunga l'avambraccio; il polso è appena piegato, il gomito resta vicino al fianco.
+  // stessa racchetta per tutti (telefono, CPU, giocatore 2, tastiera): manico fermo davanti al petto, racchetta che ruota.
+  // Col telefono l'orientamento arriva dal telefono; altrimenti lo genera il gioco (preparazione, colpo, accompagnamento).
   const tracking = c.rk && performance.now() - c.rk.at < 400 && (S.mode === 'rally' || S.mode === 'serve' || S.mode === 'point');
-  if (tracking !== !!c.trk) { c.trk = tracking; if (!tracking) { c.paddle.position.set(0, .01, 0); c.paddle.rotation.set(-.25, 0, 0); } }
-  if (tracking) {
-    const q = c.rk.q;
-    // telefono puntato verso lo schermo = riferimento. Assi: destra -> destra del personaggio, punta -> avanti, schermo -> su
-    _rq.set(-q[0], q[2], q[1], q[3]).normalize();
-    c.rkQ = c.rkQ || _rq.clone(); c.rkQ.slerp(_rq, 1 - Math.exp(-dt * 30));
+  const rig = S.mode === 'rally' || S.mode === 'serve' || S.mode === 'point' || S.mode === 'intro';
+  if (tracking !== !!c.trk) c.trk = tracking;
+  if (rig !== !!c.rig) { c.rig = rig; if (!rig) { c.paddle.position.set(0, .01, 0); c.paddle.rotation.set(-.25, 0, 0); } }
+  if (rig) {
+    if (tracking) {
+      const q = c.rk.q;
+      // telefono puntato verso lo schermo = riferimento. Assi: destra -> destra del personaggio, punta -> avanti, schermo -> su
+      _rq.set(-q[0], q[2], q[1], q[3]).normalize();
+    } else {
+      // racchetta generata: dritto inclinata a destra, rovescio a sinistra; lo swing la ruota da dietro ad avanti
+      let fore = true;
+      const pr = ball.pred;
+      if (c.swingT >= 0) fore = c.swingKind !== 'back';
+      else if (S.mode === 'rally' && ball.hitter !== c.side && pr && pr.valid) fore = (pr.p.x - c.x) * rightDir(c) > -.15;
+      c.foreS = lerp(c.foreS ?? 1, fore ? 1 : -1, 1 - Math.exp(-dt * 8));
+      let yaw = 0, pitch = -.12 + Math.sin(t * 2.1 + c.side) * .04, roll = c.foreS * .75;
+      if (c.swingT >= 0) {
+        const k = clamp(c.swingT / .42, 0, 1);
+        const ph = k < .26 ? -Math.sin(k / .26 * Math.PI / 2) : k < .62 ? -1 + 2 * Math.sin((k - .26) / .36 * Math.PI / 2) : 1 - (k - .62) / .38 * .6;
+        const u = (ph + 1) / 2;
+        if (c.swingKind === 'chop') { pitch = lerp(-.7, .9, u); yaw = c.foreS * lerp(-.3, .3, u); }
+        else if (c.swingKind === 'lob') { pitch = lerp(.8, -1, u); yaw = c.foreS * lerp(-.4, .4, u); }
+        else { yaw = c.foreS * lerp(-1, 1, u); pitch = -.12 - u * .35; roll = c.foreS * lerp(.85, .5, u); }
+      }
+      _re.set(pitch, yaw, roll, 'YXZ'); _rq.setFromEuler(_re);
+    }
+    c.rkQ = c.rkQ || _rq.clone(); c.rkQ.slerp(_rq, 1 - Math.exp(-dt * (tracking ? 30 : 22)));
     _pq.copy(c.rkQ).multiply(_pq0);                                   // orientamento racchetta (sistema del personaggio)
     _tip.set(0, -1, 0).applyQuaternion(_pq);                          // verso la punta
     _nrm.set(0, 0, 1).applyQuaternion(_pq); if (_nrm.z < 0) _nrm.negate();   // faccia rivolta verso la rete
@@ -717,8 +740,8 @@ function updateCompetitor(c, dt, now) {
   if ((S.mode === 'point' || S.mode === 'over') && c.react) {
     const win = S.mode === 'over' ? S.winner === c : c.react === 'happy';
     m.setExpr(win ? 'happy' : 'sad');
-    if (win) { m.root.position.y = Math.abs(Math.sin(t * 6)) * .15; if (!c.trk) { Ra.piv.rotation.set(-2.7, 0, -.3); Ra.elbow.rotation.x = -.3; } La.piv.rotation.set(0, 0, 2.4); La.elbow.rotation.x = -.6; m.hips.rotation.x = 0; for (const L of m.legs) { L.rotation.x = 0; L.knee.rotation.x = 0; } }
-    else { m.head.rotation.x = .45; La.piv.rotation.set(0, 0, .1); La.elbow.rotation.x = -.15; if (!c.trk) { m.hips.rotation.x = .35; Ra.piv.rotation.set(0, 0, -.1); Ra.elbow.rotation.x = -.15; } }
+    if (win) { m.root.position.y = Math.abs(Math.sin(t * 6)) * .15; if (!c.rig) { Ra.piv.rotation.set(-2.7, 0, -.3); Ra.elbow.rotation.x = -.3; } La.piv.rotation.set(0, 0, 2.4); La.elbow.rotation.x = -.6; m.hips.rotation.x = 0; for (const L of m.legs) { L.rotation.x = 0; L.knee.rotation.x = 0; } }
+    else { m.head.rotation.x = .45; La.piv.rotation.set(0, 0, .1); La.elbow.rotation.x = -.15; if (!c.rig) { m.hips.rotation.x = .35; Ra.piv.rotation.set(0, 0, -.1); Ra.elbow.rotation.x = -.15; } }
   } else m.setExpr(S.mode === 'rally' && ball.hitter !== side ? 'normal' : 'normal');
 }
 
