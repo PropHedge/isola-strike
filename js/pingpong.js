@@ -14,7 +14,7 @@ const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
 const R = .02;                        // raggio pallina (fisica)
 const HIT_D = .42;                    // distanza del piano di colpo oltre il bordo del tavolo
 const MII_S = 1.45;
-const WIN_PTS = 7;
+const WIN_PTS = 11;
 const COLORS = ['#e53935', '#2f7bff', '#facc15', '#22c55e'];
 const CPU_COLOR = '#64748b';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -144,6 +144,7 @@ for (const s of [-1, 1]) box(.03, NET_H + .04, .03, legMat, s * NET_W, TH + NET_
 /* --- pallina con ombra --- */
 const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(.028, 20, 14), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffb36b, emissiveIntensity: .25, roughness: .4 }));
 ballMesh.castShadow = true; scene.add(ballMesh);
+const ballMat0 = ballMesh.material;
 const blob = new THREE.Mesh(new THREE.CircleGeometry(.035, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .35, depthWrite: false }));
 blob.rotation.x = -Math.PI / 2; scene.add(blob);
 // scia
@@ -151,6 +152,17 @@ const TRAIL = 14, trailPos = new Float32Array(TRAIL * 3);
 const trail = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(trailPos, 3)),
   new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .45 }));
 trail.frustumCulled = false; scene.add(trail);
+// anello del tempo: si stringe sul cerchio fisso; quando coincidono è il momento di colpire
+const ringMat = new THREE.MeshBasicMaterial({ color: 0x35e06b, transparent: true, opacity: .9, depthTest: false, side: THREE.DoubleSide, toneMapped: false });
+const ringTarget = new THREE.Mesh(new THREE.RingGeometry(.075, .095, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55, depthTest: false, side: THREE.DoubleSide, toneMapped: false }));
+const ringMove = new THREE.Mesh(new THREE.RingGeometry(.085, .1, 40), ringMat);
+ringTarget.renderOrder = ringMove.renderOrder = 10; scene.add(ringTarget, ringMove);
+// fiamme della palla infuocata
+const FIRE_N = 40, firePts = [];
+const fireMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: .8, depthWrite: false, toneMapped: false });
+for (let i = 0; i < FIRE_N; i++) { const s = new THREE.Mesh(new THREE.SphereGeometry(.03, 8, 6), fireMat.clone()); s.visible = false; scene.add(s); firePts.push({ s, life: 0 }); }
+let fireIdx = 0;
+const fireBall = new THREE.MeshStandardMaterial({ color: 0xffd36e, emissive: 0xff5a00, emissiveIntensity: 1.6 });
 
 /* ================= audio ================= */
 let AC = null, noise = null;
@@ -180,6 +192,7 @@ function burst(freq, q, vol, dur, attack = .004) {
 const sHit = p => { tone(900 + p * 500, .07, .35, 'triangle'); burst(2500, 2, .25 * (.5 + p), .05); };
 const sTable = () => { tone(1500, .05, .22, 'triangle'); burst(3500, 3, .1, .04); };
 const sNet = () => burst(400, 1, .2, .12);
+const sFire = () => { burst(300, .4, .5, .6, .01); tone(220, .5, .25, 'sawtooth'); };
 const sCheer = big => { burst(900, .5, big ? .3 : .18, big ? 2.4 : 1.4, .25); burst(2400, .8, .12, 1.3, .3); };
 function jingle(notes) {
   if (!AC) return;
@@ -317,24 +330,31 @@ function netClear(from, v, spin) {
 
 /* ================= colpi ================= */
 // o = anticipo/ritardo rispetto al momento ideale (secondi), power 0..1, spin -1..1
-function strike(c, o, power, spin) {
+function strike(c, o, power, spin, kind = 'fore') {
   const side = c.side, from = ball.p.clone();
   const u = clamp(o / .2, -1.4, 1.4);                     // timing normalizzato: 0 = perfetto
   const high = from.y > TH + .38;
-  const smash = high && power > .7;
+  const fire = Math.abs(o) < .035 && kind !== 'lob';        // tempo perfetto = colpo infuocato
+  const smash = high && power > .7 && kind !== 'lob';
+  if (kind === 'chop') { spin = -.9; power *= .55; }
+  if (kind === 'lob') { spin = .15; power = .9; }
+  if (fire) power = Math.max(power, .85);
   let depth = lerp(.45, 1.22, power) + (Math.abs(u) > 1 ? rnd(-.1, .25) : 0);
   if (power > .95 && Math.random() < .35) depth += rnd(.1, .3);   // troppo forte: può uscire lunga
   const zT = -side * depth;
   // anticipo = incrociato, ritardo = lungolinea (dal punto di vista di chi colpisce)
   let xT = clamp(side * u * .78 + rnd(-.06, .06), -1.1, 1.1);
-  let t = smash ? .32 : lerp(1.0, .5, power) * (spin > .2 ? .92 : spin < -.2 ? 1.12 : 1);
+  if (u > .6) { power *= lerp(1, .55, clamp((u - .6) / .9, 0, 1)); }   // in ritardo: colpo spinto, debole e largo
+  let t = kind === 'lob' ? 1.35 : smash ? .32 : lerp(1.0, .5, power) * (spin > .2 ? .92 : spin < -.2 ? 1.12 : 1);
+  if (fire) { t *= .72; xT = clamp(xT, -.68, .68); }
   ball.spin = smash ? .6 : spin;
+  ball.fire = fire;
   let v = solve(from, xT, zT, t, ball.spin);
   // un buon colpo passa sempre la rete; un colpo fuori tempo può finirci dentro
   if (Math.abs(u) < .85) for (let k = 0; k < 12 && !netClear(from, v, ball.spin); k++) { t *= 1.07; v = solve(from, xT, zT, t, ball.spin); }
   ball.v.copy(v); ball.live = true; ball.held = false; ball.serve = false;
   ball.hitter = side; ball.bounces = 0; ball.pending = null;
-  sHit(power);
+  sHit(power); if (fire) { sFire(); S.flash = .2; }
   S.rallyHits++;
   afterHit(c, smash);
 }
@@ -370,23 +390,25 @@ function afterHit(c, smash) {
 }
 
 /* --- swing di un giocatore umano (dal telefono o tastiera) --- */
-function swingFrom(c, power, spin) {
+function swingFrom(c, power, spin, kind) {
   if (!c || c.cool > 0) return;
   initAudio();
   power = clamp(+power || 0, 0, 1); spin = clamp(+spin || 0, -1, 1);
-  startSwingAnim(c);
+  startSwingAnim(c, kind);
   if (S.mode === 'serve' && S.comp[S.server] === c) { S.serveReq = { c, power, spin, at: S.clock + .11 }; return; }
   if (S.mode !== 'rally' || ball.hitter === c.side || c.hitDone) return;
   const pr = ball.pred;
   if (!pr || !pr.valid) return;                       // pallina fuori: meglio lasciarla
   const now = S.clock, o = now + .11 - pr.tAbs;   // il contatto avviene ~0.11 s dopo l'inizio dello swing
   if (o < -.3) return;                                 // troppo presto: buco
-  if (o <= 0) { ball.pending = { c, o, power, spin, at: pr.tAbs }; c.hitDone = true; }
-  else if (o <= .22) { c.hitDone = true; ball.pending = { c, o, power, spin, at: Math.max(now + .11, pr.tAbs) }; }
+  kind = kind || c.swingKind;
+  if (o <= 0) { ball.pending = { c, o, power, spin, kind, at: pr.tAbs }; c.hitDone = true; }
+  else if (o <= .32) { c.hitDone = true; ball.pending = { c, o, power, spin, kind, at: Math.max(now + .11, pr.tAbs) }; }
+  S.lastTiming = { o, t: S.clock, c };
 }
-function startSwingAnim(c) {
+function startSwingAnim(c, kind) {
   const bx = ball.live ? ball.p.x : c.x;
-  c.swingKind = (bx - c.x) * rightDir(c) > -.15 ? 'fore' : 'back';
+  c.swingKind = kind === 'chop' ? 'chop' : kind === 'lob' ? 'lob' : (bx - c.x) * rightDir(c) > -.15 ? 'fore' : 'back';
   c.swingT = 0; c.cool = .38;
 }
 
@@ -399,6 +421,8 @@ function planAI(c) {
   c.aiAt = pr.tAbs - .11 + gauss() * sigma;
   c.aiPow = clamp(rnd(.45, .85) + (pr.p.y > TH + .4 ? .3 : 0), 0, 1);
   c.aiSpin = rnd(-.4, 1);
+  const r = Math.random();
+  c.aiKind = pr.p.y > TH + .4 ? 'fore' : r < .15 ? 'chop' : r < .19 ? 'lob' : 'fore';
 }
 function updateAI(c, now) {
   if (S.mode === 'serve' && S.comp[S.server] === c) {
@@ -406,13 +430,13 @@ function updateAI(c, now) {
     if (now >= c.serveAt) { c.serveAt = null; startSwingAnim(c); S.serveReq = { c, power: rnd(.35, .7), spin: rnd(-.5, .8), at: now + .11 }; }
   }
   if (S.mode === 'rally' && c.aiAt && now >= c.aiAt) {
-    c.aiAt = null; startSwingAnim(c);
+    c.aiAt = null; startSwingAnim(c, c.aiKind);
     const pr = ball.pred; if (!pr || !pr.valid || ball.hitter === c.side) return;
     const o = now + .11 - pr.tAbs;
-    if (o < -.3 || o > .22) return;
+    if (o < -.3 || o > .32) return;
     c.hitDone = true;
-    if (o <= 0) ball.pending = { c, o, power: c.aiPow, spin: c.aiSpin, at: pr.tAbs };
-    else ball.pending = { c, o, power: c.aiPow, spin: c.aiSpin, at: now + .11 };
+    if (o <= 0) ball.pending = { c, o, power: c.aiPow, spin: c.aiSpin, kind: c.aiKind, at: pr.tAbs };
+    else ball.pending = { c, o, power: c.aiPow, spin: c.aiSpin, kind: c.aiKind, at: now + .11 };
   }
 }
 
@@ -477,8 +501,9 @@ function nextServe() {
   const c = S.comp[S.server];
   ball.live = false; ball.held = true; ball.v.set(0, 0, 0); ball.spin = 0; ball.pred = null; ball.pending = null;
   S.comp.forEach(k => { k.react = ''; k.hitDone = false; k.aiAt = null; });
+  ball.fire = false;
   if (!c.isAI) {
-    $('hint').innerHTML = `Battuta di <b style="color:${c.color}">${c.name}</b> — fai lo swing per servire`;
+    $('hint').innerHTML = `Battuta di <b style="color:${c.color}">${c.name}</b> — fai lo swing per servire<br><small>Tastiera: Spazio dritto · Shift taglio · E pallonetto · colpisci quando l'anello verde si chiude</small>`;
     $('hint').style.display = 'block';
     if (c.p) send(c.p, { t: 'pp', state: 'serve' });
   } else $('hint').style.display = 'none';
@@ -515,6 +540,12 @@ function renderScore() {
   const srv = i => S.server === i && S.mode !== 'over' ? '<span class="srv">🏓</span>' : '<span class="srv"></span>';
   $('pscore').innerHTML = `${srv(0)} <b style="color:${a.color}">${a.name}</b> <span>${a.pts}</span> – <span>${b.pts}</span> <b style="color:${b.color}">${b.name}</b> ${srv(1)}`;
 }
+function popText(t, color) {
+  const d = document.createElement('div'); d.textContent = t;
+  d.style.cssText = 'position:fixed;left:50%;top:58%;transform:translate(-50%,0);font:italic 900 46px Trebuchet MS,sans-serif;pointer-events:none;text-shadow:0 4px 0 rgba(0,0,0,.35);transition:all .7s ease-out;color:' + color;
+  document.body.appendChild(d); requestAnimationFrame(() => { d.style.top = '50%'; d.style.opacity = '0'; });
+  setTimeout(() => d.remove(), 800);
+}
 function banner(text, sub, color) {
   const b = $('banner');
   b.innerHTML = `${text}${sub ? `<small>${sub}</small>` : ''}`; b.style.color = color || '';
@@ -526,13 +557,19 @@ const _hp = new THREE.Vector3();
 function updateCompetitor(c, dt, now) {
   const m = c.mii, side = c.side, t = now / 1000;
   resetPose(m);
+  // il giocatore davanti alla telecamera diventa trasparente durante lo scambio, così non copre il tavolo
+  const ghost = side === 1 && S.comp.filter(k => !k.isAI).length < 2 && (S.mode === 'rally' || S.mode === 'serve');
+  if (c.ghost !== ghost) {
+    c.ghost = ghost;
+    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .38 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; }); } });
+  }
   c.cool -= dt;
   // si sposta da solo verso la pallina (come nel gioco originale), più lento in battuta
   let tx = 0;
   const target = ball.pred && ball.pred.valid && ball.hitter !== side && S.mode === 'rally' ? ball.pred.p.x : (S.mode === 'rally' ? ball.p.x * .3 : 0);
   if (S.mode === 'serve' && S.comp[S.server] === c) tx = side * .1;
   else tx = target - rightDir(c) * .5;
-  tx = clamp(tx, -1.6, 1.6);
+  tx = clamp(tx, -1.7, 1.7);
   const dx = tx - c.x; c.x += clamp(dx, -3.2 * dt, 3.2 * dt);
   const moving = Math.abs(dx) > .03;
   m.root.position.set(c.x, 0, side * (TL + HIT_D + .25));
@@ -547,12 +584,14 @@ function updateCompetitor(c, dt, now) {
   if (c.swingT >= 0) {
     c.swingT += dt;
     const k = clamp(c.swingT / .36, 0, 1);
-    const fore = c.swingKind === 'fore';
+    const fore = c.swingKind === 'fore' || c.swingKind === 'lob';
     // carica -> colpo (contatto a ~0.11 s) -> accompagnamento
     const tw = k < .25 ? lerp(0, -1, k / .25) : lerp(-1, 1.2, Math.min(1, (k - .25) / .5));
     m.hips.rotation.y = (fore ? 1 : -1) * tw * .7;
     Ra.piv.rotation.z = fore ? -1.35 : -.2; Ra.piv.rotation.x = fore ? -.5 - tw * .4 : -1.2 - tw * .3;
     Ra.piv.rotation.y = fore ? 0 : -tw * .9;
+    if (c.swingKind === 'chop') { m.hips.rotation.y = -.3; Ra.piv.rotation.set(-1.9 + k * 1.6, 0, -.3); }      // taglio dall'alto in basso
+    if (c.swingKind === 'lob') { Ra.piv.rotation.set(.3 - k * 2.8, 0, -.6); m.hips.rotation.x = .1; }          // dal basso verso l'alto
     if (k >= 1) c.swingT = -1;
   }
   // in battuta tiene la pallina nella mano sinistra e la fa rimbalzare
@@ -616,7 +655,7 @@ function openRoom() {
       else if (m.t === 'start') startGame();
       else if (m.t === 'swing' || m.t === 'throw') {
         const c = S.comp.find(k => k.p === me);
-        if (c && !c.isAI) swingFrom(c, m.power, m.spin);
+        if (c && !c.isAI) swingFrom(c, m.power, m.spin, ['fore', 'back', 'chop', 'lob'].includes(m.kind) ? m.kind : undefined);
       }
     });
     conn.on('close', () => {
@@ -635,7 +674,9 @@ addEventListener('keydown', e => {
   if (keys[e.code]) return; keys[e.code] = true;
   if (S.mode === 'lobby' && (e.code === 'Enter' || e.code === 'NumpadEnter')) return startGame();
   const human = S.comp.find(c => !c.isAI);
-  if (e.code === 'Space' && human) swingFrom(human, keys.ShiftLeft || keys.ShiftRight ? 1 : .7, keys.ArrowUp ? 1 : keys.ArrowDown ? -.8 : .2);
+  if (e.code === 'Space' && human) swingFrom(human, keys.ArrowUp ? .95 : .7, keys.ArrowDown ? -.6 : .25);
+  if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && human) swingFrom(human, .6, -.9, 'chop');
+  if (e.code === 'KeyE' && human) swingFrom(human, .8, .1, 'lob');
   // secondo giocatore umano da tastiera (solo per prove): Invio
   const h2 = S.comp.filter(c => !c.isAI)[1];
   if (e.code === 'Enter' && h2) swingFrom(h2, .7, .2);
@@ -652,7 +693,7 @@ function updateCamera(dt, now) {
   else if (humans.length >= 2) { tp.set(3.9, 2.9, 0); tl.set(0, .7, 0); }            // vista laterale per due giocatori
   else {
     const me = S.comp[0];
-    tp.set(me.x * .3 - .35, 2.55, TL + 3.5); tl.set(me.x * .1 + ball.p.x * .15, .55, -1);  // dietro al giocatore, come in TV
+    tp.set(me.x * .25 - .8, 3.4, TL + 2.9); tl.set(ball.p.x * .12 - .1, .55, -.55);  // dietro al giocatore, come in TV
   }
   if (S.mode === 'over') { const w = S.winner; tp.set(w.x + .4, 1.6, w.side * (TL + HIT_D + .25) - w.side * 2.4); tl.set(w.x, 1.1, w.side * (TL + HIT_D + .25)); }
   const k = 1 - Math.exp(-dt * 3);
@@ -675,7 +716,7 @@ function loop(now) {
     if (S.pointT > (S.mode === 'intro' ? 2 : 2.2) && S.after) { const f = S.after; S.after = null; f(); }
   }
   // colpo programmato (swing anticipato): parte quando la pallina arriva
-  if (ball.pending && S.mode === 'rally' && ts >= ball.pending.at) { const h = ball.pending; ball.pending = null; strike(h.c, h.o, h.power, h.spin); }
+  if (ball.pending && S.mode === 'rally' && ts >= ball.pending.at) { const h = ball.pending; ball.pending = null; strike(h.c, h.o, h.power, h.spin, h.kind === 'back' ? 'fore' : h.kind); }
 
   if (ball.live) {
     const steps = Math.ceil(dt * 240);
@@ -698,6 +739,30 @@ function loop(now) {
   trailPos.copyWithin(3, 0, TRAIL * 3 - 3); trailPos[0] = ball.p.x; trailPos[1] = ball.p.y; trailPos[2] = ball.p.z;
   trail.geometry.attributes.position.needsUpdate = true; trail.visible = ball.live;
 
+  // WASD: aggiusta la posizione (A/D a sinistra/destra)
+  // anello del tempo per i giocatori umani
+  const rc = S.mode === 'rally' && ball.pred && ball.pred.valid ? S.comp.find(k => k.side !== ball.hitter && !k.isAI) : null;
+  ringTarget.visible = ringMove.visible = !!rc && !rc.hitDone;
+  if (ringTarget.visible) {
+    const dtHit = ball.pred.tAbs - .11 - ts;             // tempo che manca al momento giusto per iniziare lo swing
+    ringTarget.position.copy(ball.pred.p); ringMove.position.copy(ball.pred.p);
+    ringTarget.quaternion.copy(camera.quaternion); ringMove.quaternion.copy(camera.quaternion);
+    const sc = 1 + Math.max(0, dtHit) * 3.2; ringMove.scale.setScalar(sc);
+    ringMat.color.set(Math.abs(dtHit) < .04 ? 0xffe14d : dtHit < .3 ? 0x35e06b : 0x9be7b0);
+    ringMat.opacity = clamp(1.2 - dtHit, .3, .95);
+  }
+  // feedback del tempo sul colpo appena fatto
+  if (S.lastTiming && ts - S.lastTiming.t < .02) {
+    const o = S.lastTiming.o, lbl = Math.abs(o) < .035 ? 'PERFETTO!' : o < -.12 ? 'In anticipo' : o > .2 ? 'In ritardo!' : o > .1 ? 'Un po tardi' : 'Bene';
+    if (!S.lastTiming.c.isAI) popText(lbl, Math.abs(o) < .035 ? '#ffb020' : '#ffffff');
+    S.lastTiming.t = -1;
+  }
+  // palla infuocata
+  ballMesh.material = ball.fire && ball.live ? fireBall : ballMat0;
+  if (ball.fire && ball.live) {
+    for (let k = 0; k < 2; k++) { const fp = firePts[fireIdx++ % FIRE_N]; fp.life = .35; fp.s.position.copy(ball.p).add(new THREE.Vector3(rnd(-.02, .02), rnd(-.02, .02), rnd(-.02, .02))); fp.s.visible = true; }
+  }
+  for (const fp of firePts) if (fp.life > 0) { fp.life -= dt; fp.s.scale.setScalar(.4 + fp.life * 3); fp.s.material.opacity = fp.life * 2.2; fp.s.position.y += dt * .3; if (fp.life <= 0) fp.s.visible = false; }
   updateCrowd(now);
   updateCamera(dt, now);
   composer.render();

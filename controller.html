@@ -40,7 +40,12 @@
   #throw small{font-size:15px;font-weight:normal;opacity:.9}
   #throw.hold{transform:scale(.94);box-shadow:0 4px 0 rgba(0,0,0,.35),0 0 0 10px #ffd36e}
   #throw:disabled{filter:grayscale(.8) brightness(.6)}
-  #racket{width:min(320px,80vw);height:min(320px,80vw);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:20px;
+  #racket{width:min(360px,92vw);display:flex;flex-direction:column;gap:12px}#racket .shots{display:flex;gap:12px;width:100%}
+  #racket button{flex:1;padding:18px 6px;font-size:20px;border-radius:20px;background:rgba(255,255,255,.16);box-shadow:0 6px 0 rgba(0,0,0,.3)}
+  #racket button.big{height:min(36vh,220px);font-size:24px;background:radial-gradient(circle at 35% 30%,#fff6,transparent 45%),var(--c)}
+  #racket button:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.3)}
+  #racket .rk{text-align:center;font-size:15px;opacity:.85;margin:0}
+  #racketOld{width:min(320px,80vw);height:min(320px,80vw);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:20px;
     background:radial-gradient(circle at 35% 30%,#fff6,transparent 40%),var(--c);box-shadow:0 10px 0 rgba(0,0,0,.35),0 0 0 6px rgba(255,255,255,.25);font-size:19px}
   #racket{font-size:20px}#racket small{font-size:14px;opacity:.85;margin-top:6px}#racket.hit{transform:scale(.94);box-shadow:0 4px 0 rgba(0,0,0,.35),0 0 0 12px #ffd36e}
   #tip{min-height:40px;text-align:center;font-size:17px;max-width:340px;opacity:.9}
@@ -67,7 +72,11 @@
   <div id="status">Connesso!</div>
   <div id="aim"><span>◀ posizione ▶</span><div id="aimdot"></div></div>
   <div id="dir" class="strip"><span>↖ direzione ↗</span><div id="dirdot"></div></div>
-  <div id="racket" hidden>🏓<br>Tieni il telefono come una racchetta<br>e fai lo <b>swing</b>!<small>(oppure tocca qui)</small></div>
+  <div id="racket" hidden>
+    <div class="shots"><button data-k="fore" class="big">🏓 DRITTO</button><button data-k="back" class="big">ROVESCIO</button></div>
+    <div class="shots"><button data-k="chop">✂️ Taglio</button><button data-k="lob">🌈 Pallonetto</button></div>
+    <p class="rk">Tocca quando l'<b style="color:#35e06b">anello verde</b> si chiude sulla pallina, oppure fai lo swing col telefono.</p>
+  </div>
   <button id="throw" disabled>TIENI PREMUTO<br><small>porta il braccio indietro,<br>swing in avanti e rilascia</small></button>
   <button id="start" hidden>▶ Inizia partita</button>
   <button id="edit" hidden>✏️ Modifica personaggio</button>
@@ -219,11 +228,11 @@ function setGame(g) {
   tip(pp ? 'Il personaggio si sposta da solo: tu pensa al tempo! Prima = incrociato, dopo = lungolinea. Ruota il polso per dare effetto.' : 'Ruota il polso durante il rilascio per dare effetto alla palla.');
 }
 let swPeak = 0, swG = 0, swN = 0, swLast = 0, swOn = false;
-function sendSwing(power, spin) {
+function sendSwing(power, spin, kind) {
   const n = performance.now();
   if (game !== 'pingpong' || !conn || n - swLast < 330) return;
-  swLast = n; conn.send({ t: 'swing', power, spin });
-  vib(25); $('racket').classList.add('hit'); setTimeout(() => $('racket').classList.remove('hit'), 150);
+  swLast = n; conn.send({ t: 'swing', power, spin, kind });
+  vib(25);
 }
 addEventListener('devicemotion', e => {
   if (game !== 'pingpong') return;
@@ -236,83 +245,11 @@ addEventListener('devicemotion', e => {
     swPeak = swG = swN = 0;
   }
 });
-// senza sensori: tocca (o scorri verso l'alto per un colpo forte)
-let rk0 = null;
-$('racket').addEventListener('pointerdown', e => { rk0 = { y: e.clientY, x: e.clientX, t: performance.now() }; });
-$('racket').addEventListener('pointerup', e => {
-  if (!rk0) return; const dy = rk0.y - e.clientY, dx = e.clientX - rk0.x; rk0 = null;
-  sendSwing(dy > 40 ? Math.min(1, .55 + dy / 400) : .6, Math.max(-1, Math.min(1, dx / 120)));
-});
-
-/* --- mira --- */
-let aim = 0, dir = 0, lastAimSend = 0;
-function sendAim(force) {
-  const n = performance.now();
-  if (conn && myTurn && (force || n - lastAimSend > 50)) { lastAimSend = n; conn.send({ t: 'aim', x: aim, a: dir }); }
-}
-function setAim(x) { aim = clamp(x, -1, 1); $('aimdot').style.left = `calc(${(aim + 1) * 50}% - 22px)`; sendAim(); }
-function setDir(x) { dir = clamp(x, -1, 1); $('dirdot').style.left = `calc(${(dir + 1) * 50}% - 4px)`; $('dirdot').style.transform = `rotate(${dir * 30}deg)`; sendAim(); }
-function strip(el, set) {
-  let on = false;
-  const from = e => { const r = el.getBoundingClientRect(); set(((e.clientX - r.left) / r.width) * 2 - 1); };
-  el.addEventListener('pointerdown', e => { on = true; el.setPointerCapture(e.pointerId); from(e); });
-  el.addEventListener('pointermove', e => on && from(e));
-  el.addEventListener('pointerup', () => { on = false; sendAim(true); });
-}
-strip($('aim'), setAim); strip($('dir'), setDir);
-
-// mentre tieni premuto: l'angolo del braccio (dal giroscopio) va in diretta sulla TV
-let armInt = 0, armSign = 0, lastMot = 0, armTimer = null;
-function onSwingMotion(e) {
-  if (!holding) return;
-  const r = e.rotationRate; if (!r || r.beta === null) return;
-  const n = performance.now(), dt = lastMot ? Math.min(.05, (n - lastMot) / 1000) : 0; lastMot = n;
-  armInt += (r.beta || 0) * dt;                            // gradi
-  if (!armSign && Math.abs(armInt) > 12) armSign = Math.sign(armInt);   // il primo movimento è all'indietro
-}
-addEventListener('devicemotion', onSwingMotion);
-
-/* --- lancio --- */
-const th = $('throw');
-let holding = false, t0 = 0, sx = 0, sy = 0;
-th.addEventListener('pointerdown', e => {
-  if (!myTurn) return;
-  holding = true; t0 = performance.now(); sx = e.clientX; sy = e.clientY;
-  th.setPointerCapture(e.pointerId); th.classList.add('hold'); vib(15);
-  armInt = 0; armSign = 0; lastMot = 0;
-  conn && conn.send({ t: 'hold' });
-  clearInterval(armTimer);
-  armTimer = setInterval(() => {
-    if (conn && holding && hasMotion && armSign) conn.send({ t: 'arm', a: clamp(-.5 + armSign * armInt * Math.PI / 180, -2.2, 1.8) });
-  }, 33);
-});
-th.addEventListener('pointercancel', () => { holding = false; clearInterval(armTimer); th.classList.remove('hold'); conn && conn.send({ t: 'cancel' }); });
-th.addEventListener('pointerup', e => {
-  if (!holding) return;
-  holding = false; clearInterval(armTimer); th.classList.remove('hold');
-  const now = performance.now();
-  const avg = (arr, k) => arr.length ? arr.reduce((s, x) => s + x[k], 0) / arr.length : 0;
-  let power, spin, angle = 0;
-  const win = samples.filter(s => s.t >= t0 - 100);
-  const dy = sy - e.clientY;
-  if (hasMotion && win.length > 5 && dy < 60) {
-    let peak = 0;
-    for (const s of win) peak = Math.max(peak, Math.hypot(s.a, s.b, s.g));
-    if (peak < 90) { tip('Swing troppo debole! Tieni premuto, porta il braccio indietro e poi avanti, rilascia.'); conn.send({ t: 'cancel' }); return; }
-    power = clamp((peak - 90) / 600, 0, 1);
-    const tail = win.filter(s => s.t > now - 180);
-    spin = clamp(avg(tail, 'g') / 300, -1, 1);
-    angle = clamp(avg(tail, 'a') / 4000, -0.04, 0.04);
-  } else {
-    if (dy < 40) { tip('Scorri verso l\'alto (o fai lo swing) per lanciare!'); conn.send({ t: 'cancel' }); return; }
-    const dt = Math.max(60, now - t0);
-    power = clamp((dy / dt) / 2.2, 0, 1);
-    spin = clamp((e.clientX - sx) / 150, -1, 1);
-  }
-  conn.send({ t: 'throw', power, spin, angle });
-  myTurn = false; th.disabled = true; status('Lancio!'); vib(40);
-  tip(`Potenza ${Math.round(power * 100)}% · effetto ${spin > .15 ? '→' : spin < -.15 ? '←' : 'dritto'}`);
-});
+// pulsanti dei colpi (sempre disponibili, anche senza sensori)
+document.querySelectorAll('#racket button').forEach(b => b.addEventListener('pointerdown', e => {
+  e.preventDefault(); const k = b.dataset.k;
+  sendSwing(k === 'lob' ? .8 : k === 'chop' ? .6 : .75, k === 'chop' ? -.9 : .25, k);
+}));
 </script>
 </body>
 </html>
