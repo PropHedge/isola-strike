@@ -173,13 +173,13 @@ $('go').onclick = async () => {
     conn && conn.send({ t: 'avatar', avatar: AV });
     $('join').hidden = true; $('pad').hidden = false; return;
   }
+  // iPhone: i permessi vanno chiesti subito, dentro lo stesso tocco (senza aspettare il primo)
   try {
     if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
       const r = await DeviceMotionEvent.requestPermission();
-      if (r !== 'granted') $('jmsg').textContent = 'Sensori negati: lancerai con uno swipe.';
+      if (r !== 'granted') $('jmsg').textContent = 'Sensori negati: consentili nelle impostazioni per usare la racchetta.';
     }
   } catch (e) { }
-  try { if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') await DeviceOrientationEvent.requestPermission(); } catch (e) { }
   addEventListener('devicemotion', onMotion);
   const room = $('room').value.trim(), name = $('name').value.trim() || 'Giocatore';
   localStorage.setItem('isname', name); localStorage.setItem('isroom', room);
@@ -409,26 +409,47 @@ addEventListener('devicemotion', e => {
   }
 });
 let tossLast = 0;
-// racchetta 1:1: orientamento del telefono rispetto alla posizione "di riposo" (tocca lo schermo per ricentrare)
-let q0 = null, qNow = null, rkLast = 0;
-function eulerQ(a, b, g) {                                   // deviceorientation (ZXY) -> quaternione
-  const d = Math.PI / 360, cz = Math.cos(a * d), sz = Math.sin(a * d), cx = Math.cos(b * d), sx = Math.sin(b * d), cy = Math.cos(g * d), sy = Math.sin(g * d);
-  return [sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz, cx * cy * sz + sx * sy * cz, cx * cy * cz - sx * sy * sz];
-}
+// racchetta 1:1 dal giroscopio (come il sensore di movimento del telecomando): si integra la velocità di rotazione
+// a partire dalla posizione "puntato verso lo schermo" (tocco = centra). La gravità corregge lentamente l'inclinazione.
+let q0 = null, rkQ = [0, 0, 0, 1], g0 = null, lastGyro = 0, rkLast = 0, rkCount = 0, rkRate = 0;
 const qMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
-addEventListener('deviceorientation', e => {
+const qRot = (q, v) => { const p = qMul(qMul(q, [v[0], v[1], v[2], 0]), [-q[0], -q[1], -q[2], q[3]]); return [p[0], p[1], p[2]]; };
+let gNow = null;
+addEventListener('devicemotion', e => {
   if (game !== 'pingpong') return;
-  if (e.alpha === null) { $('calib').textContent = 'Il telefono non manda i dati di orientamento: apri il sito in Chrome e consenti i sensori di movimento.'; return; }
-  qNow = eulerQ(e.alpha, e.beta, e.gamma);
-  if (!q0) return;                                          // si parte solo dopo aver centrato
-  const n = performance.now();
-  if (conn && n - rkLast > 33) {
-    rkLast = n;
-    const r = qMul([-q0[0], -q0[1], -q0[2], q0[3]], qNow);  // rotazione relativa, nel sistema del telefono a riposo
-    conn.send({ t: 'rk', q: r.map(v => Math.round(v * 1000) / 1000) });
+  const g = e.accelerationIncludingGravity;
+  if (g && g.x !== null) gNow = [g.x, g.y, g.z];
+  const r = e.rotationRate; if (!r || r.alpha === null) return;
+  const now = performance.now(), dt = lastGyro ? Math.min(.05, (now - lastGyro) / 1000) : 0; lastGyro = now;
+  if (!q0 || !dt) return;
+  const D = Math.PI / 180;
+  let wx = (r.beta || 0) * D, wy = (r.gamma || 0) * D, wz = (r.alpha || 0) * D;   // assi del telefono: x destra, y punta, z schermo
+  // correzione con la gravità (solo se il telefono non sta accelerando molto)
+  if (gNow && g0) {
+    const m = Math.hypot(...gNow);
+    if (m > 8.3 && m < 11.3) {
+      const a = gNow.map(v => v / m), v = qRot([-rkQ[0], -rkQ[1], -rkQ[2], rkQ[3]], g0);
+      const ex = a[1] * v[2] - a[2] * v[1], ey = a[2] * v[0] - a[0] * v[2], ez = a[0] * v[1] - a[1] * v[0];
+      wx += ex * 1.2; wy += ey * 1.2; wz += ez * 1.2;
+    }
+  }
+  const w = Math.hypot(wx, wy, wz), h = w * dt / 2;
+  if (w > 1e-6) { const s = Math.sin(h) / w; rkQ = qMul(rkQ, [wx * s, wy * s, wz * s, Math.cos(h)]); const n = Math.hypot(...rkQ); rkQ = rkQ.map(c => c / n); }
+  if (conn && now - rkLast > 33) {
+    rkLast = now; rkCount++;
+    conn.send({ t: 'rk', q: rkQ.map(v => Math.round(v * 1000) / 1000) });
   }
 });
-$('racket').addEventListener('pointerdown', () => { if (qNow) { q0 = qNow; conn && conn.send({ t: 'center' }); calibMsg(); vib(30); } });
+setInterval(() => {
+  rkRate = rkCount; rkCount = 0;
+  if (game !== 'pingpong' || !q0) return;
+  $('calib').textContent = rkRate > 5 ? `📡 Racchetta collegata ✔ · tocca per ricentrare` : '⚠️ Nessun dato dai sensori di movimento: consenti i sensori per questo sito nelle impostazioni del browser e riapri la pagina.';
+}, 1000);
+$('racket').addEventListener('pointerdown', () => {
+  q0 = true; rkQ = [0, 0, 0, 1];
+  if (gNow) { const m = Math.hypot(...gNow) || 1; g0 = gNow.map(v => v / m); }
+  conn && conn.send({ t: 'center' }); calibMsg(); vib(30);
+});
 // solo se il telefono non ha sensori: tocca il cerchio per colpire
 $('shot').addEventListener('pointerdown', e => { if (!hasMotion) { e.preventDefault(); sendSwing(.7, .25, 'fore'); } });
 </script>

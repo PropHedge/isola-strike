@@ -7,8 +7,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509226';
-import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509226';
+import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509493';
+import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509493';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
