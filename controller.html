@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Isola Strike – Controller</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root{--c:#2f7bff}
+  html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(circle at 50% 0,#1e6fd9,#0b2f4a 70%);color:#fff;
+    font-family:"Trebuchet MS",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+  section{height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;box-sizing:border-box}
+  #pad{touch-action:none}
+  #join{justify-content:flex-start;overflow-y:auto;gap:12px;touch-action:pan-y}
+  #prev{flex:none;background:rgba(255,255,255,.1);border-radius:50%}
+  .row{width:min(340px,92vw)}
+  .row>span{font-size:14px;opacity:.8}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+  .chip{padding:8px 12px;border-radius:14px;background:rgba(255,255,255,.15);font-size:15px;font-weight:bold}
+  .chip.sw{width:38px;height:38px;padding:0;border-radius:50%;border:3px solid transparent}
+  .chip.on{background:#ffd36e;color:#3a2600}
+  .chip.sw.on{border-color:#fff;box-shadow:0 0 0 3px #ffd36e}
+  #edit{font-size:16px;padding:10px 20px;background:rgba(255,255,255,.18)}
+  h1{margin:0;font-size:36px;font-style:italic;background:linear-gradient(90deg,#ffd36e,#ff7aa8,#6ee7ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+  label{display:flex;flex-direction:column;gap:6px;width:min(320px,90vw);font-size:15px;opacity:.9}
+  input{font-size:22px;padding:12px 14px;border-radius:14px;border:none;text-align:center}
+  button{font-family:inherit;border:none;color:#fff;font-weight:bold;border-radius:18px;cursor:pointer}
+  #go,#start{font-size:22px;padding:14px 40px;background:linear-gradient(#ff7aa8,#e0406f);box-shadow:0 6px 0 #9c2048}
+  #who{position:absolute;top:0;left:0;right:0;padding:14px;text-align:center;font-size:22px;font-weight:bold;background:var(--c)}
+  #status{font-size:24px;font-weight:bold;text-align:center;min-height:30px}
+  #aim{position:relative;width:min(340px,88vw);height:56px;border-radius:28px;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.3)}
+  #aim span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:.6;font-size:14px}
+  #aimdot{position:absolute;top:6px;width:44px;height:44px;border-radius:50%;background:var(--c);left:calc(50% - 22px);box-shadow:0 0 0 3px #fff}
+  #throw{width:min(300px,76vw);height:min(300px,76vw);border-radius:50%;font-size:24px;line-height:1.2;
+    background:radial-gradient(circle at 35% 30%,#fff6,transparent 40%),var(--c);box-shadow:0 10px 0 rgba(0,0,0,.35),0 0 0 6px rgba(255,255,255,.25)}
+  #throw small{font-size:15px;font-weight:normal;opacity:.9}
+  #throw.hold{transform:scale(.94);box-shadow:0 4px 0 rgba(0,0,0,.35),0 0 0 10px #ffd36e}
+  #throw:disabled{filter:grayscale(.8) brightness(.6)}
+  #tip{min-height:40px;text-align:center;font-size:17px;max-width:340px;opacity:.9}
+  #jmsg{min-height:22px;text-align:center}
+</style>
+</head>
+<body>
+<section id="join">
+  <h1>Isola Strike</h1>
+  <svg id="prev" viewBox="0 0 200 220" width="150" height="165"></svg>
+  <div class="row"><span>Capelli</span><div class="chips" id="o-hair"></div></div>
+  <div class="row"><span>Colore capelli</span><div class="chips" id="o-hairColor"></div></div>
+  <div class="row"><span>Pelle</span><div class="chips" id="o-skin"></div></div>
+  <div class="row"><span>Baffi</span><div class="chips" id="o-baffi"></div></div>
+  <label id="lname">Il tuo nome<input id="name" maxlength="12" autocomplete="off"></label>
+  <label id="lroom">Codice stanza<input id="room" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+  <button id="go">Entra</button>
+  <p id="jmsg"></p>
+</section>
+
+<section id="pad" hidden>
+  <div id="who"></div>
+  <div id="status">Connesso!</div>
+  <div id="aim"><span>◀ trascina per mirare ▶</span><div id="aimdot"></div></div>
+  <button id="throw" disabled>TIENI PREMUTO<br><small>porta il braccio indietro,<br>swing in avanti e rilascia</small></button>
+  <button id="start" hidden>▶ Inizia partita</button>
+  <button id="edit" hidden>✏️ Modifica personaggio</button>
+  <p id="tip">Ruota il polso durante il rilascio per dare effetto alla palla.</p>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const vib = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
+const qs = new URLSearchParams(location.search);
+$('room').value = qs.get('room') || '';
+$('name').value = localStorage.getItem('isname') || '';
+
+let conn = null, myTurn = false, hasMotion = false, samples = [];
+
+/* --- personaggio --- */
+const OPT = {
+  hair: [['corti', 'Corti'], ['lunghi', 'Lunghi'], ['ricci', 'Ricci'], ['cresta', 'Cresta'], ['coda', 'Coda'], ['calvo', 'Calvo']],
+  hairColor: ['#1f1a17', '#5a3a22', '#a0522d', '#e8c36a', '#b5452a', '#b9b9b9'],
+  skin: ['#ffe0c4', '#f1c27d', '#d9a066', '#a8723f', '#7a4a26', '#4a2c17'],
+  baffi: [[false, 'No'], [true, 'Sì']]
+};
+let AV = { hair: 'corti', hairColor: '#5a3a22', skin: '#f1c27d', baffi: false };
+try { Object.assign(AV, JSON.parse(localStorage.getItem('isavatar') || '{}')); } catch (e) { }
+let shirt = '#8a94a6', joined = false;
+
+function buildChips() {
+  for (const k of Object.keys(OPT)) {
+    const box = $('o-' + k); box.innerHTML = '';
+    OPT[k].forEach(o => {
+      const val = Array.isArray(o) ? o[0] : o, b = document.createElement('button');
+      b.className = 'chip' + (Array.isArray(o) ? '' : ' sw') + (AV[k] === val ? ' on' : '');
+      if (Array.isArray(o)) b.textContent = o[1]; else b.style.background = o;
+      b.onclick = () => { AV[k] = val; buildChips(); };
+      box.appendChild(b);
+    });
+  }
+  drawPrev();
+}
+function drawPrev() {
+  const a = AV, hc = a.hairColor, sk = a.skin;
+  const top = `<path d="M44 88 Q42 22 100 22 Q158 22 156 88 Q145 52 100 50 Q55 52 44 88Z" fill="${hc}"/>`;
+  let s = `<path d="M38 220 Q38 152 100 152 Q162 152 162 220Z" fill="${shirt}"/>`;
+  if (a.hair === 'lunghi') s += `<rect x="44" y="50" width="112" height="112" rx="34" fill="${hc}"/>`;
+  if (a.hair === 'coda') s += `<ellipse cx="160" cy="108" rx="16" ry="34" fill="${hc}"/>`;
+  s += `<circle cx="44" cy="92" r="11" fill="${sk}"/><circle cx="156" cy="92" r="11" fill="${sk}"/>`;
+  s += `<ellipse cx="100" cy="90" rx="56" ry="62" fill="${sk}"/>`;
+  if (['corti', 'lunghi', 'coda'].includes(a.hair)) s += top;
+  if (a.hair === 'ricci') { s += top; for (let i = 0; i < 11; i++) { const t = Math.PI + i / 10 * Math.PI; s += `<circle cx="${100 + Math.cos(t) * 54}" cy="${78 + Math.sin(t) * 52}" r="15" fill="${hc}"/>`; } }
+  if (a.hair === 'cresta') s += `<path d="M82 44 L86 8 L96 40 L102 2 L110 40 L118 10 L120 46 Q100 36 82 44Z" fill="${hc}"/>`;
+  s += `<ellipse cx="78" cy="90" rx="7" ry="10" fill="#1a1a1a"/><ellipse cx="122" cy="90" rx="7" ry="10" fill="#1a1a1a"/>`;
+  s += `<ellipse cx="100" cy="108" rx="8" ry="7" fill="${sk}" stroke="rgba(0,0,0,.15)" stroke-width="2"/>`;
+  s += `<path d="M80 126 Q100 142 120 126" stroke="#7a2a2a" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+  if (a.baffi) s += `<path d="M100 117 Q84 108 68 122 Q84 118 100 124 Q116 118 132 122 Q116 108 100 117Z" fill="${hc}"/>`;
+  $('prev').innerHTML = s;
+}
+buildChips();
+$('edit').onclick = () => { $('pad').hidden = true; $('join').hidden = false; };
+
+function onMotion(e) {
+  const r = e.rotationRate;
+  if (!r || r.alpha === null) return;
+  hasMotion = true;
+  samples.push({ t: performance.now(), a: r.alpha || 0, b: r.beta || 0, g: r.gamma || 0 });
+  if (samples.length > 300) samples.shift();
+}
+
+$('go').onclick = async () => {
+  localStorage.setItem('isavatar', JSON.stringify(AV));
+  if (joined) { // già in stanza: salva le modifiche del personaggio
+    conn && conn.send({ t: 'avatar', avatar: AV });
+    $('join').hidden = true; $('pad').hidden = false; return;
+  }
+  try {
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      const r = await DeviceMotionEvent.requestPermission();
+      if (r !== 'granted') $('jmsg').textContent = 'Sensori negati: lancerai con uno swipe.';
+    }
+  } catch (e) { }
+  addEventListener('devicemotion', onMotion);
+  const room = $('room').value.trim(), name = $('name').value.trim() || 'Giocatore';
+  localStorage.setItem('isname', name);
+  if (!/^\d{4}$/.test(room)) { $('jmsg').textContent = 'Inserisci il codice di 4 cifre che vedi sulla TV'; return; }
+  $('jmsg').textContent = 'Connessione…';
+  const peer = new Peer();
+  peer.on('open', () => {
+    conn = peer.connect('isolastrike-' + room, { reliable: true });
+    conn.on('open', () => conn.send({ t: 'hello', name, avatar: AV }));
+    conn.on('data', onData);
+    conn.on('close', () => { myTurn = false; status('Disconnesso: ricarica la pagina'); $('throw').disabled = true; });
+  });
+  peer.on('error', e => $('jmsg').textContent = e.type === 'peer-unavailable' ? 'Stanza non trovata: controlla il codice' : 'Errore: ' + e.type);
+};
+
+function status(t) { $('status').textContent = t; }
+function tip(t) { $('tip').textContent = t; }
+
+function onData(m) {
+  if (m.t === 'full') { $('jmsg').textContent = 'Stanza piena (max 4 giocatori)'; return; }
+  if (m.t === 'welcome') {
+    document.documentElement.style.setProperty('--c', m.color);
+    $('who').textContent = m.name; $('join').hidden = true; $('pad').hidden = false;
+    joined = true; shirt = m.color; drawPrev();
+    $('lname').hidden = $('lroom').hidden = true; $('go').textContent = 'Salva personaggio';
+    if (!hasMotion) setTimeout(() => { if (!hasMotion) tip('Sensori non disponibili: tieni premuto e scorri verso l\'alto per lanciare.'); }, 1500);
+  }
+  if (m.t === 'lobby') { status('In attesa degli altri giocatori…'); $('start').hidden = false; $('edit').hidden = false; $('throw').disabled = true; myTurn = false; }
+  if (m.t === 'wait') status('Partita in corso: entrerai nella prossima');
+  if (m.t === 'turn') {
+    $('start').hidden = true; $('edit').hidden = true; myTurn = m.yours; $('throw').disabled = !m.yours;
+    status(m.yours ? `Tocca a te! · Frame ${m.frame}` : `Tocca a ${m.name}…`);
+    if (m.yours) { vib([80, 60, 80]); setAim(0); }
+  }
+  if (m.t === 'result') { status(m.text); if (m.big) vib([60, 40, 60, 40, 200]); }
+}
+$('start').onclick = () => conn && conn.send({ t: 'start' });
+
+/* --- mira --- */
+let aim = 0, lastAimSend = 0;
+function setAim(x) {
+  aim = clamp(x, -1, 1);
+  $('aimdot').style.left = `calc(${(aim + 1) * 50}% - 22px)`;
+  const n = performance.now();
+  if (conn && myTurn && n - lastAimSend > 50) { lastAimSend = n; conn.send({ t: 'aim', x: aim }); }
+}
+const aimEl = $('aim');
+let aiming = false;
+function aimFrom(e) { const r = aimEl.getBoundingClientRect(); setAim(((e.clientX - r.left) / r.width) * 2 - 1); }
+aimEl.addEventListener('pointerdown', e => { aiming = true; aimEl.setPointerCapture(e.pointerId); aimFrom(e); });
+aimEl.addEventListener('pointermove', e => aiming && aimFrom(e));
+aimEl.addEventListener('pointerup', e => { aiming = false; if (conn && myTurn) conn.send({ t: 'aim', x: aim }); });
+
+/* --- lancio --- */
+const th = $('throw');
+let holding = false, t0 = 0, sx = 0, sy = 0;
+th.addEventListener('pointerdown', e => {
+  if (!myTurn) return;
+  holding = true; t0 = performance.now(); sx = e.clientX; sy = e.clientY;
+  th.setPointerCapture(e.pointerId); th.classList.add('hold'); vib(15);
+});
+th.addEventListener('pointercancel', () => { holding = false; th.classList.remove('hold'); });
+th.addEventListener('pointerup', e => {
+  if (!holding) return;
+  holding = false; th.classList.remove('hold');
+  const now = performance.now();
+  const avg = (arr, k) => arr.length ? arr.reduce((s, x) => s + x[k], 0) / arr.length : 0;
+  let power, spin, angle = 0;
+  const win = samples.filter(s => s.t >= t0 - 100);
+  const dy = sy - e.clientY;
+  if (hasMotion && win.length > 5 && dy < 60) {
+    let peak = 0;
+    for (const s of win) peak = Math.max(peak, Math.hypot(s.a, s.b, s.g));
+    if (peak < 90) { tip('Swing troppo debole! Tieni premuto, porta il braccio indietro e poi avanti, rilascia.'); return; }
+    power = clamp((peak - 90) / 600, 0, 1);
+    const tail = win.filter(s => s.t > now - 180);
+    spin = clamp(avg(tail, 'g') / 300, -1, 1);
+    angle = clamp(avg(tail, 'a') / 4000, -0.04, 0.04);
+  } else {
+    if (dy < 40) { tip('Scorri verso l\'alto (o fai lo swing) per lanciare!'); return; }
+    const dt = Math.max(60, now - t0);
+    power = clamp((dy / dt) / 2.2, 0, 1);
+    spin = clamp((e.clientX - sx) / 150, -1, 1);
+  }
+  conn.send({ t: 'throw', power, spin, angle });
+  myTurn = false; th.disabled = true; status('Lancio!'); vib(40);
+  tip(`Potenza ${Math.round(power * 100)}% · effetto ${spin > .15 ? '→' : spin < -.15 ? '←' : 'dritto'}`);
+});
+</script>
+</body>
+</html>
