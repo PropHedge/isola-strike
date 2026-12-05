@@ -7,8 +7,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509815';
-import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509815';
+import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796509857';
+import { leaderOf, sendRoles, goTo } from './lead.js?v=1796509857';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
@@ -113,12 +113,12 @@ for (let i = 0; i < 10; i++) {
 
 /* --- tavolo --- */
 const topTex = canvasTex(512, 1024, (g, w, h) => {
-  g.fillStyle = '#d9483b'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#1f5fbf'; g.fillRect(0, 0, w, h);
   g.strokeStyle = '#fff'; g.lineWidth = 12; g.strokeRect(6, 6, w - 12, h - 12);
   g.lineWidth = 5; g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();
 });
 const topMat = new THREE.MeshPhysicalMaterial({ map: topTex, roughness: .55, clearcoat: .12 });
-const edge = new THREE.MeshStandardMaterial({ color: 0x8f2a22, roughness: .5 });
+const edge = new THREE.MeshStandardMaterial({ color: 0x163f80, roughness: .5 });
 const tableTop = new THREE.Mesh(new THREE.BoxGeometry(TW * 2, .03, TL * 2), [edge, edge, topMat, edge, edge, edge]);
 tableTop.position.y = TH - .015; tableTop.castShadow = tableTop.receiveShadow = true; scene.add(tableTop);
 const legMat = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, metalness: .6, roughness: .4 });
@@ -238,9 +238,6 @@ function makePaddle(color) {
   const blade = new THREE.Mesh(new THREE.CylinderGeometry(.085, .085, .012, 28), [
     new THREE.MeshStandardMaterial({ color: 0xc8955c }), new THREE.MeshStandardMaterial({ color }), new THREE.MeshStandardMaterial({ color: 0x1a1a1a })]);
   blade.rotation.x = Math.PI / 2; blade.position.y = -.17; blade.scale.set(1, 1, 1.1); g.add(blade);
-  // bordo bianco: la racchetta si distingue sempre dal tavolo e dal corpo
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(.087, .009, 8, 36), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .4, emissive: 0x333333 }));
-  rim.position.y = -.17; rim.scale.set(1, 1.1, 1); g.add(rim);
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.userData.paddle = true; } });
   return g;
 }
