@@ -4,10 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Isola Strike">
+<meta name="theme-color" content="#1e6fd9">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
 <title>Isola Strike – Controller</title>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
   :root{--c:#2f7bff}
+  html,body{overscroll-behavior:none;touch-action:manipulation}
+  #install{width:min(340px,92vw);padding:12px 14px;border-radius:16px;background:rgba(255,211,110,.18);border:1px solid #ffd36e;font-size:15px;text-align:center}
+  #install button{margin-top:8px;font-size:17px;padding:10px 22px;background:#ffd36e;color:#3a2600}
   html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(circle at 50% 0,#1e6fd9,#0b2f4a 70%);color:#fff;
     font-family:"Trebuchet MS",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   section{height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;box-sizing:border-box}
@@ -66,6 +75,7 @@
   <label id="lname">Il tuo nome<input id="name" maxlength="12" autocomplete="off"></label>
   <label id="lroom">Codice stanza<input id="room" inputmode="numeric" maxlength="4" autocomplete="off"></label>
   <button id="go">Entra</button>
+  <div id="install" hidden></div>
   <p id="jmsg"></p>
 </section>
 
@@ -95,7 +105,7 @@ const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const vib = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
 const qs = new URLSearchParams(location.search);
-$('room').value = qs.get('room') || '';
+$('room').value = qs.get('room') || localStorage.getItem('isroom') || '';
 $('name').value = localStorage.getItem('isname') || '';
 
 let conn = null, myTurn = false, hasMotion = false, samples = [];
@@ -171,7 +181,8 @@ $('go').onclick = async () => {
   } catch (e) { }
   addEventListener('devicemotion', onMotion);
   const room = $('room').value.trim(), name = $('name').value.trim() || 'Giocatore';
-  localStorage.setItem('isname', name);
+  localStorage.setItem('isname', name); localStorage.setItem('isroom', room);
+  keepAwake();
   if (!/^\d{4}$/.test(room)) { $('jmsg').textContent = 'Inserisci il codice di 4 cifre che vedi sulla TV'; return; }
   $('jmsg').textContent = 'Connessione…';
   // passa subito ai comandi: il menu del personaggio sparisce
@@ -203,6 +214,28 @@ function reconnect(room, name, peer) {
   status('Riconnessione alla TV…');
   setTimeout(() => connect(room, name), 2000);
 }
+/* --- app: schermo sempre acceso, installazione, niente ricariche per sbaglio --- */
+let wake = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } } catch (e) { }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && joined) keepAwake(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); installEvt = e;
+  $('install').hidden = false;
+  $('install').innerHTML = '📲 Installa il telecomando come app: schermo intero e niente blocchi.<br><button id="inst">Installa</button>';
+  $('inst').onclick = async () => { installEvt.prompt(); await installEvt.userChoice; $('install').hidden = true; };
+});
+if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
+  $('install').hidden = false;
+  $('install').innerHTML = '📲 Per usarlo come app: tocca <b>Condividi</b> ⬆️ in basso e poi <b>Aggiungi alla schermata Home</b>.';
+}
+// durante la partita chiede conferma prima di uscire o ricaricare
+addEventListener('beforeunload', e => { if (joined && !standalone) { e.preventDefault(); e.returnValue = ''; } });
+
 function status(t) { $('status').textContent = t; }
 function tip(t) { $('tip').textContent = t; }
 
@@ -240,6 +273,76 @@ function showLobby() {
 document.querySelectorAll('.pgames button[data-g]').forEach(b => b.onclick = () => {
   if (b.dataset.g === game) return;
   conn && conn.send({ t: 'pick', game: b.dataset.g }); status('Cambio gioco…');
+});
+
+/* --- mira --- */
+let aim = 0, dir = 0, lastAimSend = 0;
+function sendAim(force) {
+  const n = performance.now();
+  if (conn && myTurn && (force || n - lastAimSend > 50)) { lastAimSend = n; conn.send({ t: 'aim', x: aim, a: dir }); }
+}
+function setAim(x) { aim = clamp(x, -1, 1); $('aimdot').style.left = `calc(${(aim + 1) * 50}% - 22px)`; sendAim(); }
+function setDir(x) { dir = clamp(x, -1, 1); $('dirdot').style.left = `calc(${(dir + 1) * 50}% - 4px)`; $('dirdot').style.transform = `rotate(${dir * 30}deg)`; sendAim(); }
+function strip(el, set) {
+  let on = false;
+  const from = e => { const r = el.getBoundingClientRect(); set(((e.clientX - r.left) / r.width) * 2 - 1); };
+  el.addEventListener('pointerdown', e => { on = true; el.setPointerCapture(e.pointerId); from(e); });
+  el.addEventListener('pointermove', e => on && from(e));
+  el.addEventListener('pointerup', () => { on = false; sendAim(true); });
+}
+strip($('aim'), setAim); strip($('dir'), setDir);
+
+// mentre tieni premuto: l'angolo del braccio (dal giroscopio) va in diretta sulla TV
+let armInt = 0, armSign = 0, lastMot = 0, armTimer = null;
+function onSwingMotion(e) {
+  if (!holding) return;
+  const r = e.rotationRate; if (!r || r.beta === null) return;
+  const n = performance.now(), dt = lastMot ? Math.min(.05, (n - lastMot) / 1000) : 0; lastMot = n;
+  armInt += (r.beta || 0) * dt;                            // gradi
+  if (!armSign && Math.abs(armInt) > 12) armSign = Math.sign(armInt);   // il primo movimento è all'indietro
+}
+addEventListener('devicemotion', onSwingMotion);
+
+/* --- lancio --- */
+const th = $('throw');
+let holding = false, t0 = 0, sx = 0, sy = 0;
+th.addEventListener('pointerdown', e => {
+  if (!myTurn) return;
+  holding = true; t0 = performance.now(); sx = e.clientX; sy = e.clientY;
+  th.setPointerCapture(e.pointerId); th.classList.add('hold'); vib(15);
+  armInt = 0; armSign = 0; lastMot = 0;
+  conn && conn.send({ t: 'hold' });
+  clearInterval(armTimer);
+  armTimer = setInterval(() => {
+    if (conn && holding && hasMotion && armSign) conn.send({ t: 'arm', a: clamp(-.5 + armSign * armInt * Math.PI / 180, -2.2, 1.8) });
+  }, 33);
+});
+th.addEventListener('pointercancel', () => { holding = false; clearInterval(armTimer); th.classList.remove('hold'); conn && conn.send({ t: 'cancel' }); });
+th.addEventListener('pointerup', e => {
+  if (!holding) return;
+  holding = false; clearInterval(armTimer); th.classList.remove('hold');
+  const now = performance.now();
+  const avg = (arr, k) => arr.length ? arr.reduce((s, x) => s + x[k], 0) / arr.length : 0;
+  let power, spin, angle = 0;
+  const win = samples.filter(s => s.t >= t0 - 100);
+  const dy = sy - e.clientY;
+  if (hasMotion && win.length > 5 && dy < 60) {
+    let peak = 0;
+    for (const s of win) peak = Math.max(peak, Math.hypot(s.a, s.b, s.g));
+    if (peak < 90) { tip('Swing troppo debole! Tieni premuto, porta il braccio indietro e poi avanti, rilascia.'); conn.send({ t: 'cancel' }); return; }
+    power = clamp((peak - 90) / 600, 0, 1);
+    const tail = win.filter(s => s.t > now - 180);
+    spin = clamp(avg(tail, 'g') / 300, -1, 1);
+    angle = clamp(avg(tail, 'a') / 4000, -0.04, 0.04);
+  } else {
+    if (dy < 40) { tip('Scorri verso l\'alto (o fai lo swing) per lanciare!'); conn.send({ t: 'cancel' }); return; }
+    const dt = Math.max(60, now - t0);
+    power = clamp((dy / dt) / 2.2, 0, 1);
+    spin = clamp((e.clientX - sx) / 150, -1, 1);
+  }
+  conn.send({ t: 'throw', power, spin, angle });
+  myTurn = false; th.disabled = true; status('Lancio!'); vib(40);
+  tip(`Potenza ${Math.round(power * 100)}% · effetto ${spin > .15 ? '→' : spin < -.15 ? '←' : 'dritto'}`);
 });
 
 /* --- ping pong: il telefono è la racchetta --- */
