@@ -122,7 +122,7 @@ const topTex = canvasTex(512, 1024, (g, w, h) => {
   g.strokeStyle = '#fff'; g.lineWidth = 12; g.strokeRect(6, 6, w - 12, h - 12);
   g.lineWidth = 5; g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();
 });
-const topMat = new THREE.MeshPhysicalMaterial({ map: topTex, roughness: .35, clearcoat: .5 });
+const topMat = new THREE.MeshPhysicalMaterial({ map: topTex, roughness: .55, clearcoat: .12 });
 const edge = new THREE.MeshStandardMaterial({ color: 0x163f80, roughness: .5 });
 const tableTop = new THREE.Mesh(new THREE.BoxGeometry(TW * 2, .03, TL * 2), [edge, edge, topMat, edge, edge, edge]);
 tableTop.position.y = TH - .015; tableTop.castShadow = tableTop.receiveShadow = true; scene.add(tableTop);
@@ -558,10 +558,11 @@ function updateCompetitor(c, dt, now) {
   const m = c.mii, side = c.side, t = now / 1000;
   resetPose(m);
   // il giocatore davanti alla telecamera diventa trasparente durante lo scambio, così non copre il tavolo
-  const ghost = side === 1 && S.comp.filter(k => !k.isAI).length < 2 && (S.mode === 'rally' || S.mode === 'serve');
+  const ghost = (side === 1 || isSplit()) && (S.mode === 'rally' || S.mode === 'serve');
   if (c.ghost !== ghost) {
     c.ghost = ghost;
-    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .38 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; }); } });
+    c.mats = [];
+    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .38 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
   }
   c.cool -= dt;
   // si sposta da solo verso la pallina (come nel gioco originale), più lento in battuta
@@ -686,11 +687,47 @@ addEventListener('keyup', e => { keys[e.code] = false; });
 /* ================= telecamera ================= */
 const camPos = new THREE.Vector3(0, 2.2, 6), camLook = new THREE.Vector3(0, .8, 0);
 const tp = new THREE.Vector3(), tl = new THREE.Vector3();
+// schermo diviso: ognuno vede la partita da dietro al proprio giocatore
+const isSplit = () => S.comp.length === 2 && S.comp.every(k => !k.isAI) && S.mode !== 'lobby' && S.mode !== 'over';
+const splitCams = [1, -1].map(() => ({ cam: new THREE.PerspectiveCamera(46, 1, .05, 200), pos: new THREE.Vector3(0, 3, 5), look: new THREE.Vector3() }));
+const _sp = new THREE.Vector3(), _sl = new THREE.Vector3();
+function updateSplitCams(dt) {
+  const k = 1 - Math.exp(-dt * 3);
+  S.comp.forEach((me, i) => {
+    const sc = splitCams[i], s = me.side;
+    // come la visuale singola, ma specchiata per chi gioca dall'altro lato
+    _sp.set(s * (me.x * s * .25 - 1.05), 3.75, s * (TL + 2.7));
+    _sl.set(ball.p.x * .12 - s * .1, .55, -s * .55);
+    sc.pos.lerp(_sp, k); sc.look.lerp(_sl, k);
+    sc.cam.position.copy(sc.pos); sc.cam.lookAt(sc.look);
+  });
+}
+const divider = Object.assign(document.createElement('div'), { id: 'divider' });
+divider.style.cssText = 'position:fixed;top:0;bottom:0;left:50%;width:6px;margin-left:-3px;background:#fff;box-shadow:0 0 12px rgba(0,0,0,.4);display:none;pointer-events:none';
+document.body.appendChild(divider);
+function renderSplit() {
+  const w = innerWidth, h = innerHeight, half = Math.floor(w / 2);
+  renderer.setScissorTest(true);
+  S.comp.forEach((me, i) => {
+    const sc = splitCams[i];
+    sc.cam.aspect = half / h; sc.cam.updateProjectionMatrix();
+    // il proprio giocatore è trasparente solo nella propria metà
+    S.comp.forEach(k => (k.mats || []).forEach(mt => mt.opacity = k === me ? .25 : 1));
+    ringTarget.quaternion.copy(sc.cam.quaternion); ringMove.quaternion.copy(sc.cam.quaternion);
+    const showRing = ringTarget.visible; ringTarget.visible = ringMove.visible = showRing && ball.hitter !== me.side;
+    const x = i === 0 ? 0 : w - half;
+    renderer.setViewport(x, 0, half, h); renderer.setScissor(x, 0, half, h);
+    renderer.render(scene, sc.cam);
+    ringTarget.visible = ringMove.visible = showRing;
+  });
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, w, h);
+}
 function updateCamera(dt, now) {
   const t = now / 1000;
   const humans = S.comp.filter(c => !c.isAI);
   if (S.mode === 'lobby') { tp.set(Math.sin(t * .15) * 3.5, 2.3, 4.8 + Math.cos(t * .15)); tl.set(0, .8, 0); }
-  else if (humans.length >= 2) { tp.set(3.9, 2.9, 0); tl.set(0, .7, 0); }            // vista laterale per due giocatori
+  else if (humans.length >= 2) { tp.set(3.9, 2.9, 0); tl.set(0, .7, 0); }            // (con lo schermo diviso si usano le due telecamere)
   else {
     const me = S.comp[0];
     tp.set(me.x * .25 - .8, 3.4, TL + 2.9); tl.set(ball.p.x * .12 - .1, .55, -.55);  // dietro al giocatore, come in TV
@@ -765,7 +802,9 @@ function loop(now) {
   for (const fp of firePts) if (fp.life > 0) { fp.life -= dt; fp.s.scale.setScalar(.4 + fp.life * 3); fp.s.material.opacity = fp.life * 2.2; fp.s.position.y += dt * .3; if (fp.life <= 0) fp.s.visible = false; }
   updateCrowd(now);
   updateCamera(dt, now);
-  composer.render();
+  const split = isSplit();
+  divider.style.display = split ? 'block' : 'none';
+  if (split) { updateSplitCams(dt); renderSplit(); } else composer.render();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
