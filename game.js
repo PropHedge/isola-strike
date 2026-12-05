@@ -6,6 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { preload as preloadChars, makeCharacter } from './js/characters.js';
 
 /* ================= costanti (metri) ================= */
 const LANE_W = 1.066, LH = LANE_W / 2, GW = 0.24;
@@ -14,7 +15,7 @@ const HEAD_Z = -18.29, PIN_SP = 0.3048, ROW_D = 0.2638;
 const BALL_R = 0.109;
 // giocatore 1 rosso, 2 blu, 3 giallo, 4 verde (maglietta + palla)
 const COLORS = ['#e53935', '#2f7bff', '#facc15', '#22c55e'];
-const HAIRS = ['corti', 'lunghi', 'ricci', 'cresta', 'coda', 'calvo'];
+const charsReady = preloadChars();
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /* ================= renderer ================= */
@@ -28,7 +29,7 @@ renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 500);
 scene.fog = new THREE.Fog(0xf3c9a0, 40, 260);
 
 /* --- post-processing: bloom morbido + vignetta calda --- */
@@ -131,9 +132,9 @@ const sand = new THREE.Mesh(new THREE.CircleGeometry(34, 48),
   new THREE.MeshStandardMaterial({ color: 0xf0dcaa, roughness: 1 }));
 sand.rotation.x = -Math.PI / 2; sand.position.set(0, -0.55, -9); sand.receiveShadow = true; scene.add(sand);
 
-const deck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.45, 24),
+const deck = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.45, 28),
   new THREE.MeshStandardMaterial({ color: 0x9b6a43, roughness: .8 }));
-deck.position.set(0, -0.33, -9); deck.receiveShadow = true; scene.add(deck);
+deck.position.set(0, -0.33, -8); deck.receiveShadow = true; scene.add(deck);
 
 const hemi = new THREE.HemisphereLight(0xfff1dc, 0x3a6e8a, 0.55); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe2b8, 2.2);
@@ -200,6 +201,32 @@ const signTex = canvasTex(1024, 256, (g, w, h) => {
 const sign = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.52, 0.08), [wallMat, wallMat, wallMat, wallMat,
   new THREE.MeshStandardMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: .35 }), wallMat]);
 sign.position.set(0, 1.05, -19.7); scene.add(sign);
+
+/* --- side lanes (decorative): they give the sense of scale of a real bowling alley --- */
+const sideLanes = new THREE.Group();
+for (const off of [-4.2, -2.1, 2.1, 4.2]) {
+  const l = lane.clone(); l.position.x = off; sideLanes.add(l);
+  for (const s of [-1, 1]) {
+    const g = new THREE.Mesh(new THREE.BoxGeometry(GW, 0.02, LANE_LEN), gutterMat);
+    g.position.set(off + s * (LH + GW / 2), -0.08, lane.position.z); sideLanes.add(g);
+  }
+  const w = new THREE.Mesh(new THREE.BoxGeometry(.12, .32, LANE_LEN + 2.2), wallMat);
+  w.position.set(off + Math.sign(off) * (LH + GW + .06), .06, lane.position.z - 1.1); sideLanes.add(w);
+  const sg = sign.clone(); sg.position.x = off; sideLanes.add(sg);
+  const pt = pit.clone(); pt.position.x = off; sideLanes.add(pt);
+}
+scene.add(sideLanes);
+// covered structure: wooden beams and lamps above the lanes, like a beach club
+const beamMat = new THREE.MeshStandardMaterial({ color: 0x8a5a36, roughness: .8 });
+for (let z = 1; z > -21; z -= 3.2) {
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(11, .18, .18), beamMat); beam.position.set(0, 3.2, z); beam.castShadow = true; scene.add(beam);
+  for (const x of [-5.4, 5.4]) { const col = new THREE.Mesh(new THREE.CylinderGeometry(.1, .12, 3.4, 10), beamMat); col.position.set(x, 1.5, z); col.castShadow = true; scene.add(col); }
+}
+const roofMat = new THREE.MeshStandardMaterial({ color: 0xd9b77e, roughness: 1, side: THREE.DoubleSide });
+for (const s of [-1, 1]) {
+  const roof = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 23), roofMat);
+  roof.position.set(s * 2.8, 3.65, -9.5); roof.rotation.x = -Math.PI / 2; roof.rotateY(s * .28); // sloping thatched roof roof.receiveShadow = true; scene.add(roof);
+}
 
 /* --- palme --- */
 function palm(x, z, h, lean) {
@@ -343,72 +370,7 @@ world.addEventListener('preStep', () => {
   }
 });
 
-/* ================= avatar ================= */
-function cleanAvatar(a) {
-  a = a && typeof a === 'object' ? a : {};
-  const col = c => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)) ? c : null;
-  return { hair: HAIRS.includes(a.hair) ? a.hair : 'corti', hairColor: col(a.hairColor) || '#5a3a22', skin: col(a.skin) || '#f1c27d', baffi: !!a.baffi };
-}
-function makeAvatar(a, shirt) {
-  const g = new THREE.Group();
-  const M = (color, r = .7) => new THREE.MeshStandardMaterial({ color, roughness: r });
-  const skinM = M(a.skin, .55), shirtM = M(shirt, .75), pantsM = M(0x2b3448, .85), hairM = M(a.hairColor, .9), shoeM = M(0xf4f4f4, .5), dark = M(0x161616, .3);
-  const add = (parent, geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
-  for (const s of [-1, 1]) {
-    add(g, new THREE.CapsuleGeometry(.075, .4, 4, 12), pantsM, s * .1, .3, 0);
-    add(g, new THREE.BoxGeometry(.13, .07, .24), shoeM, s * .1, .035, -.03);
-  }
-  add(g, new THREE.CapsuleGeometry(.19, .3, 8, 20), shirtM, 0, .78, 0).scale.set(1, 1, .75);
-  add(g, new THREE.CylinderGeometry(.06, .07, .08, 12), skinM, 0, 1.1, 0);
-  const arms = [];
-  for (const s of [-1, 1]) {
-    const piv = new THREE.Group(); piv.position.set(s * .25, .98, 0); g.add(piv);
-    add(piv, new THREE.SphereGeometry(.075, 14, 10), shirtM);
-    add(piv, new THREE.CapsuleGeometry(.058, .34, 4, 12), shirtM, 0, -.2, 0);
-    const hand = add(piv, new THREE.SphereGeometry(.065, 16, 12), skinM, 0, -.43, 0);
-    arms.push({ piv, hand });
-  }
-  const head = new THREE.Group(); head.position.y = 1.3; g.add(head);
-  add(head, new THREE.SphereGeometry(.19, 32, 24), skinM).scale.set(1, 1.07, 1);
-  for (const s of [-1, 1]) {
-    add(head, new THREE.SphereGeometry(.042, 12, 10), skinM, s * .185, -.01, .01);
-    add(head, new THREE.SphereGeometry(.024, 12, 10), dark, s * .068, .025, -.172).scale.set(1, 1.35, .6);
-  }
-  add(head, new THREE.SphereGeometry(.032, 12, 10), skinM, 0, -.03, -.19);
-  const smile = add(head, new THREE.TorusGeometry(.045, .008, 6, 16, Math.PI), M(0x7a2a2a), 0, -.085, -.168);
-  smile.rotation.z = Math.PI; smile.rotation.x = .25;
-  if (a.baffi) for (const s of [-1, 1]) {
-    const m = add(head, new THREE.CapsuleGeometry(.02, .055, 4, 8), hairM, s * .04, -.068, -.185);
-    m.rotation.z = s * 1.25;
-  }
-  const cap = () => { const m = add(head, new THREE.SphereGeometry(.205, 32, 16, 0, Math.PI * 2, 0, Math.PI * .55), hairM, 0, .01, 0); m.rotation.x = .38; m.scale.set(1, 1.07, 1); return m; };
-  switch (a.hair) {
-    case 'corti': cap(); break;
-    case 'lunghi': cap(); add(head, new THREE.BoxGeometry(.4, .38, .14), hairM, 0, -.12, .1).geometry.translate(0, 0, 0); break;
-    case 'ricci':
-      cap();
-      for (let i = 0; i < 22; i++) {
-        const th = Math.random() * Math.PI * 2, ph = Math.random() * 1.1;
-        add(head, new THREE.SphereGeometry(.06, 10, 8), hairM, Math.sin(ph) * Math.cos(th) * .2, Math.cos(ph) * .2 + .02, Math.sin(ph) * Math.sin(th) * .2 + .03);
-      }
-      break;
-    case 'cresta':
-      for (let i = 0; i < 5; i++) {
-        const z = -.12 + i * .065, c = add(head, new THREE.ConeGeometry(.045, .16, 10), hairM, 0, .2 + Math.cos(z * 6) * .02, z);
-        c.rotation.x = z * 2.2;
-      }
-      break;
-    case 'coda':
-      cap();
-      add(head, new THREE.SphereGeometry(.06, 12, 10), hairM, 0, .06, .21);
-      add(head, new THREE.CapsuleGeometry(.05, .22, 4, 10), hairM, 0, -.1, .25).rotation.x = .3;
-      break;
-  }
-  g.userData = { arms, head };
-  g.visible = false;
-  scene.add(g);
-  return g;
-}
+/* ================= animazione lancio ================= */
 const lerp = (a, b, t) => a + (b - a) * t;
 const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 function swingAngle(t) {
@@ -499,11 +461,31 @@ const curP = () => S.players[S.cur];
 function send(p, o) { try { if (p.conn && p.conn.open) p.conn.send(o); } catch (e) { } }
 function broadcast(o) { S.players.concat(S.waiting).forEach(p => send(p, o)); }
 
-function setAvatar(p, a) {
-  if (p.model) { scene.remove(p.model); p.model.traverse(o => o.geometry && o.geometry.dispose()); }
-  p.avatar = cleanAvatar(a);
-  p.model = makeAvatar(p.avatar, p.color);
+// load the player's 3D character (asynchronous); the old one stays until the new one is ready
+async function setAvatar(p, a) {
+  const token = p.avatarToken = (p.avatarToken || 0) + 1;
+  await charsReady;
+  const c = await makeCharacter(a, p.color);
+  if (token !== p.avatarToken) return;
+  if (p.char) scene.remove(p.char.root);
+  c.root.visible = false;
+  scene.add(c.root);
+  p.char = c; c.state = '';
 }
+function removeChar(p) { if (p.char) scene.remove(p.char.root); p.avatarToken = (p.avatarToken || 0) + 1; }
+
+// rotates a bone around an axis in world space (on top of the animation)
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qc = new THREE.Quaternion();
+function rotBone(bone, axis, angle) {
+  if (!bone) return;
+  bone.parent.getWorldQuaternion(_qa);
+  bone.getWorldQuaternion(_qb);
+  _qc.setFromAxisAngle(axis, angle).multiply(_qb);
+  bone.quaternion.copy(_qa.invert().multiply(_qc));
+  bone.updateMatrixWorld(true);
+}
+const AX = new THREE.Vector3(1, 0, 0), AZ = new THREE.Vector3(0, 0, 1);
+function anim(c, name, opts) { if (c.state !== name) { c.state = name; c.play(name, opts); } }
 function addPlayer(name, conn, avatar) {
   const all = S.players.concat(S.waiting);
   if (all.length >= 4) { if (conn) conn.send({ t: 'full' }); return null; }
@@ -563,40 +545,48 @@ function launch() {
 
 function updateAvatars(dt, now) {
   const inLobby = S.mode === 'lobby' || S.mode === 'over';
-  S.waiting.forEach(p => p.model.visible = false);
+  S.waiting.forEach(p => p.char && (p.char.root.visible = false));
   S.players.forEach((p, i) => {
-    const m = p.model, u = m.userData, [L, R] = u.arms;
-    L.piv.rotation.set(0, 0, 0); R.piv.rotation.set(0, 0, 0);
+    const c = p.char; if (!c) return;
+    const m = c.root, B = c.bones;
     if (inLobby) {
       m.visible = true;
-      m.position.set((i - (S.players.length - 1) / 2) * .75, Math.abs(Math.sin(now / 300 + i)) * .03, 1.0);
-      m.rotation.set(0, Math.PI, 0);
-      R.piv.rotation.z = 2.5 + Math.sin(now / 220 + i * 2) * .35; // saluta
-      L.piv.rotation.z = -.15;
-      u.head.rotation.z = Math.sin(now / 500 + i) * .1;
+      m.position.set((i - (S.players.length - 1) / 2) * .85, 0, .9);
+      m.rotation.set(0, 0, 0);                 // looking at the camera
+      anim(c, S.mode === 'over' && i === S.winner ? 'Dance_Loop' : 'Idle_Loop');
+      c.mixer.update(dt);
+      if (!(S.mode === 'over' && i === S.winner)) {
+        // greets with the right arm
+        rotBone(B.upperarm_r, AZ, -2.2 - Math.sin(now / 200 + i * 2) * .3);
+        rotBone(B.lowerarm_r, AZ, -.4);
+      }
       return;
     }
     m.visible = i === S.cur;
     if (!m.visible) return;
-    u.head.rotation.z = 0;
-    m.rotation.set(0, 0, 0);
-    const baseX = S.aimX - .25, baseZ = .55;
-    if (S.mode === 'aim') {
-      m.position.set(baseX, Math.sin(now / 500) * .005, baseZ);
-      R.piv.rotation.x = .9; L.piv.rotation.x = .5; L.piv.rotation.z = .3;
-    } else {
-      const t = Math.min(S.windT || 0, 1);
-      const k = ease(clamp((t - .2) / .45, 0, 1));
-      m.position.set(baseX, -.12 * k, baseZ - .45 * k);
-      m.rotation.x = -.25 * k;
-      R.piv.rotation.x = swingAngle(t);
-      L.piv.rotation.x = .3; L.piv.rotation.z = -.4 - .6 * k; // braccio sinistro per equilibrio
+    m.rotation.set(0, Math.PI, 0);             // facing the pins
+    const baseX = S.aimX + .2, baseZ = .75;
+    anim(c, 'Idle_Loop');
+    c.mixer.update(dt);
+    let k = 0, arm = .55;
+    if (S.mode === 'aim') { m.position.set(baseX, 0, baseZ); }
+    else {
+      const t = Math.min(S.windT || 0, 1.2);
+      k = ease(clamp((t - .15) / .5, 0, 1));
+      m.position.set(baseX, -.22 * k, baseZ - .7 * ease(clamp(t / .6, 0, 1)));
+      arm = swingAngle(Math.min(t, 1));
     }
-    // la palla segue la mano destra finché non viene rilasciata
+    // lean forward, bend knees, right arm swing, left arm out for balance
+    m.updateMatrixWorld(true);
+    rotBone(B.spine_01, AX, -.45 * k);
+    rotBone(B.thigh_l, AX, .9 * k); rotBone(B.calf_l, AX, -1.1 * k);
+    rotBone(B.thigh_r, AX, -.5 * k);
+    rotBone(B.upperarm_r, AX, arm);
+    rotBone(B.upperarm_l, AZ, -.9 * k - .1);
+    // the ball follows the right hand until released
     if (S.mode === 'aim' || S.mode === 'windup') {
-      m.updateMatrixWorld(true);
-      R.hand.getWorldPosition(_hp);
-      ballMesh.position.set(_hp.x, Math.max(BALL_R, _hp.y - .06), _hp.z - .04);
+      c.handR.getWorldPosition(_hp);
+      ballMesh.position.set(_hp.x, Math.max(BALL_R, _hp.y - .07), _hp.z);
       ballMesh.visible = true;
     }
   });
@@ -643,6 +633,7 @@ function evaluate() {
 function gameOver() {
   S.mode = 'over';
   const res = S.players.map(p => ({ p, t: total(p) })).sort((a, b) => b.t - a.t);
+  S.winner = S.players.indexOf(res[0].p);
   banner(`${res[0].p.name} vince!`, `${res[0].t} punti`);
   broadcast({ t: 'result', text: `Fine! Vince ${res[0].p.name} con ${res[0].t}`, big: true });
   jingle([523, 659, 784, 1047, 784, 1047]);
@@ -740,8 +731,8 @@ function openRoom() {
     conn.on('close', () => {
       if (!me) return;
       me.conn = null;
-      if (S.mode === 'lobby') { S.players = S.players.filter(p => p !== me); scene.remove(me.model); renderLobby(); }
-      if (S.waiting.includes(me)) { S.waiting = S.waiting.filter(p => p !== me); scene.remove(me.model); }
+      if (S.mode === 'lobby') { S.players = S.players.filter(p => p !== me); removeChar(me); renderLobby(); }
+      if (S.waiting.includes(me)) { S.waiting = S.waiting.filter(p => p !== me); removeChar(me); }
     });
   });
 }
@@ -752,11 +743,11 @@ const keys = {};
 addEventListener('keydown', e => {
   initAudio();
   if (keys[e.code]) return; keys[e.code] = true;
-  if (S.mode === 'lobby' && (e.code === 'Enter' || e.code === 'NumpadEnter')) startGame();
+  if (S.mode === 'lobby' && (e.code === 'Enter' || e.code === 'NumpadEnter')) { startGame(); keys.Enter = keys.NumpadEnter = 'start'; return; }
   if (S.mode === 'aim') {
     if (e.code === 'KeyA' || e.code === 'KeyQ') S.kbSpin = clamp(S.kbSpin - .25, -1, 1);
     if (e.code === 'KeyD' || e.code === 'KeyE') S.kbSpin = clamp(S.kbSpin + .25, -1, 1);
-    if ((e.code === 'Space' || e.code === 'Enter') && S.meter < 0) { S.meter = 0; $('meter').style.display = 'block'; }
+    if ((e.code === 'Space' || e.code === 'Enter') && S.meter < 0 && keys[e.code] !== 'start') { S.meter = 0; $('meter').style.display = 'block'; }
   }
 });
 addEventListener('keyup', e => {
@@ -773,12 +764,12 @@ const tp = new THREE.Vector3(), tl = new THREE.Vector3();
 function updateCamera(dt) {
   const t = performance.now() / 1000;
   if (S.mode === 'lobby' || S.mode === 'over') {
-    tp.set(Math.sin(t * .2) * .8, 1.45 + Math.sin(t * .13) * .1, 4.6); tl.set(Math.sin(t * .2) * .2, .55, -10);
-  } else if (S.mode === 'aim' || S.mode === 'windup') {
-    tp.set(S.aimX + .15, 1.8, 3.0); tl.set(S.aimX * .25, .1, -13);
+    tp.set(Math.sin(t * .2) * .6, 1.35 + Math.sin(t * .13) * .08, 5.6); tl.set(Math.sin(t * .2) * .15, .95, -6);
+  } else if (S.mode === 'aim' || S.mode === 'windup' || (S.mode === 'rolling' && ballBody.position.z > -3)) {
+    tp.set(S.aimX + .6, 1.6, 3.3); tl.set(S.aimX * .3, .25, -14);
   } else {
     const bz = clamp(ballBody.position.z, -13.2, 0);
-    tp.set(clamp(ballBody.position.x, -.5, .5) * .4, .8, bz + 2.3); tl.set(0, .12, -18.4);
+    tp.set(clamp(ballBody.position.x, -.5, .5) * .5, .55, bz + 1.9); tl.set(0, .15, -18.4);
   }
   const k = 1 - Math.exp(-dt * 3.5);
   camPos.lerp(tp, k); camLook.lerp(tl, k);
