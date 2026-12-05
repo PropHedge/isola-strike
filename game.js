@@ -357,11 +357,11 @@ world.addEventListener('preStep', () => {
 
 // linea guida di mira sulla pista (come una freccia tratteggiata)
 const guideTex = canvasTex(64, 512, (g, w, h) => {
-  for (let y = 0; y < h; y += 64) { g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(20, y + 8, 24, 36); }
-  g.beginPath(); g.moveTo(32, 0); g.lineTo(4, 40); g.lineTo(60, 40); g.closePath(); g.fill();
+  g.fillStyle = '#fff'; for (let y = 0; y < h; y += 128) g.fillRect(0, y, w, 80);
 });
-const guide = new THREE.Mesh(new THREE.PlaneGeometry(.06, 7), new THREE.MeshBasicMaterial({ map: guideTex, transparent: true, opacity: .55, depthWrite: false }));
-guide.geometry.translate(0, 3.5, 0); guide.rotation.order = 'YXZ'; guide.rotation.x = -Math.PI / 2;
+guideTex.wrapT = THREE.RepeatWrapping; guideTex.repeat.set(1, 6);
+const guide = new THREE.Mesh(new THREE.PlaneGeometry(.08, 18.3), new THREE.MeshBasicMaterial({ map: guideTex, color: 0xffe14d, transparent: true, opacity: .7, depthWrite: false, toneMapped: false }));
+guide.geometry.translate(0, 9.15, 0); guide.rotation.order = 'YXZ'; guide.rotation.x = -Math.PI / 2;
 scene.add(guide);
 
 /* ================= pubblico ================= */
@@ -607,7 +607,7 @@ function updateAvatars(dt, now) {
       }
       return;
     }
-    m.root.visible = i === S.cur;
+    m.root.visible = i === S.cur && S.mode !== 'aim';
     if (!m.root.visible) return;
     const R = m.arms[0], L = m.arms[1], legR = m.legs[0], legL = m.legs[1];
 
@@ -800,7 +800,7 @@ function openRoom() {
   peer = new Peer('isolastrike-' + room);
   peer.on('open', () => {
     $('code').textContent = room;
-    const url = new URL('controller.html?room=' + room, location.href).href;
+    const url = new URL('controller.html?room=' + room + '&v=' + Date.now().toString(36), location.href).href;
     if (window.qrcode) { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').src = q.createDataURL(6, 2); }
     $('net').textContent = location.protocol === 'https:' ? 'Stanza pronta' :
       'Attenzione: per gli iPhone la pagina deve essere su HTTPS (vedi README)';
@@ -869,7 +869,9 @@ function cameraTarget(t) {
       tp.set(px + .5, 1.3, START_Z - 2.6); tl.set(px, 1.0, START_Z); return 36;
     case 'react':
       tp.set(px + .3, 1.2, S.charZ + 2.7); tl.set(px, .9, S.charZ); return 38;
-    case 'aim': case 'approach': case 'release':
+    case 'aim':   // prima persona: occhi del giocatore, sguardo lungo la linea di tiro
+      tp.set(S.aimX, 1.32, S.charZ + .1); tl.set(S.aimX + Math.sin(S.dir) * 18.4, .05, -18.3); return 44;
+    case 'approach': case 'release':
       tp.set(S.aimX + .75, 1.75, S.charZ + 2.5); tl.set(S.aimX + Math.sin(S.dir) * 18, .1, -16); return 42;
   }
   // palla in corsa: dietro alla palla, poi inquadratura fissa sui birilli
@@ -939,7 +941,7 @@ function loop(now) {
   updateCrowd(now);
   // linea guida
   guide.visible = S.mode === 'aim';
-  if (guide.visible) { guide.position.set(S.aimX, .006, -.3); guide.rotation.y = -S.dir; guide.material.opacity = .35 + Math.sin(now / 200) * .15; }
+  if (guide.visible) { guide.position.set(S.aimX, .006, -.3); guide.rotation.y = -S.dir; guide.material.opacity = .8 + Math.sin(now / 200) * .2; }
   updateConfetti(dt);
 
   updateCamera(rdt);

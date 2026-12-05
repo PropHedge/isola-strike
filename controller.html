@@ -11,6 +11,7 @@
   html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(circle at 50% 0,#1e6fd9,#0b2f4a 70%);color:#fff;
     font-family:"Trebuchet MS",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   section{height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;box-sizing:border-box}
+  [hidden]{display:none!important}
   #pad{touch-action:none}
   #join{justify-content:flex-start;overflow-y:auto;gap:12px;touch-action:pan-y}
   #prev{flex:none;background:rgba(255,255,255,.1);border-radius:50%}
@@ -126,7 +127,7 @@ function drawPrev() {
   $('prev').innerHTML = s;
 }
 buildChips();
-$('edit').onclick = () => { $('pad').hidden = true; $('join').hidden = false; };
+$('edit').onclick = () => { $('edit').textContent = '✏️ Modifica personaggio'; $('pad').hidden = true; $('join').hidden = false; };
 
 function onMotion(e) {
   const r = e.rotationRate;
@@ -153,16 +154,19 @@ $('go').onclick = async () => {
   localStorage.setItem('isname', name);
   if (!/^\d{4}$/.test(room)) { $('jmsg').textContent = 'Inserisci il codice di 4 cifre che vedi sulla TV'; return; }
   $('jmsg').textContent = 'Connessione…';
+  // passa subito ai comandi: il menu del personaggio sparisce
+  $('join').hidden = true; $('pad').hidden = false; status('Connessione alla TV…');
+  const fail = t => { status(t); $('edit').hidden = false; $('edit').textContent = '↻ Riprova'; $('edit').onclick = () => location.reload(); };
   const peer = new Peer();
   peer.on('open', () => {
     conn = peer.connect('isolastrike-' + room, { reliable: true });
-    const to = setTimeout(() => { if (!joined) $('jmsg').textContent = 'La TV non risponde: controlla il codice, ricarica la pagina della TV e riprova.'; }, 9000);
+    const to = setTimeout(() => { if (!joined) fail('La TV non risponde: ricarica la pagina della TV e scansiona di nuovo il QR'); }, 9000);
     conn.on('open', () => { clearTimeout(to); conn.send({ t: 'hello', name, avatar: AV }); });
-    conn.on('error', e => $('jmsg').textContent = 'Errore di connessione: ' + (e.type || e));
+    conn.on('error', e => fail('Errore di connessione: ' + (e.type || e)));
     conn.on('data', onData);
     conn.on('close', () => { myTurn = false; status('Disconnesso: ricarica la pagina'); $('throw').disabled = true; });
   });
-  peer.on('error', e => $('jmsg').textContent = e.type === 'peer-unavailable' ? 'Stanza non trovata: controlla il codice' : 'Errore: ' + e.type);
+  peer.on('error', e => fail(e.type === 'peer-unavailable' ? 'Stanza non trovata: ricarica la TV e scansiona il nuovo QR' : 'Errore: ' + e.type));
 };
 
 function status(t) { $('status').textContent = t; }
