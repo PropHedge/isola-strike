@@ -64,7 +64,9 @@ function faceTexture(skin, brow, female, res = 1) {
   return { tex, draw };
 }
 
-export function makeMii(avatar, shirt, { shadows = true, faceRes = 1 } = {}) {
+export function makeMii(avatar, shirt, { shadows = true, faceRes = 1, sport = false } = {}) {
+  // sport: proporzioni più slanciate (gambe e braccia lunghe, testa un po' più piccola)
+  const HY = sport ? .56 : .42, LL = sport ? .32 : .2, AL = sport ? .27 : .2;
   const a = cleanAvatar(avatar);
   const skin = SKINS[a.skin];
   const mSkin = mat(skin, .6), mShirt = mat(shirt, .6), mPants = mat('#39404f', .8), mHair = mat(a.hairColor, .75), mShoe = mat('#f4f4f4', .45);
@@ -73,13 +75,17 @@ export function makeMii(avatar, shirt, { shadows = true, faceRes = 1 } = {}) {
 
   const legs = [];
   for (const s of [-1, 1]) {
-    const piv = new THREE.Group(); piv.position.set(s * .085, .42, 0); root.add(piv);
-    add(piv, new THREE.CapsuleGeometry(.068, .2, 6, 12), mPants, 0, -.16, 0);
-    add(piv, new THREE.SphereGeometry(.085, 16, 10), mShoe, 0, -.36, .04).scale.set(.85, .55, 1.4);
+    const piv = new THREE.Group(); piv.position.set(s * .085, HY, 0); root.add(piv);
+    if (sport) {
+      add(piv, new THREE.CapsuleGeometry(.075, .1, 6, 12), mPants, 0, -.08, 0);
+      add(piv, new THREE.CapsuleGeometry(.05, LL - .08, 6, 12), mSkin, 0, -HY * .55, 0);
+      add(piv, new THREE.CylinderGeometry(.053, .053, .08, 12), mat('#ffffff'), 0, -HY + .13, 0);
+    } else add(piv, new THREE.CapsuleGeometry(.068, .2, 6, 12), mPants, 0, -.16, 0);
+    add(piv, new THREE.SphereGeometry(.085, 16, 10), mShoe, 0, -HY + .06, .04).scale.set(.85, .55, 1.4);
     legs.push(piv);
   }
   // upper body: everything rotates around the hips (lean, jumps)
-  const hips = new THREE.Group(); hips.position.y = .42; root.add(hips);
+  const hips = new THREE.Group(); hips.position.y = HY; root.add(hips);
   const profile = [[0, 0], [.16, 0], [.205, .06], [.2, .16], [.17, .26], [.11, .33], [.05, .35], [0, .355]].map(([r, y]) => new THREE.Vector2(r, y));
   const torso = add(hips, new THREE.LatheGeometry(profile, 32), mShirt, 0, -.04, 0);
   torso.scale.set(a.corpo === 'F' ? .93 : 1, 1, .82);
@@ -88,11 +94,14 @@ export function makeMii(avatar, shirt, { shadows = true, faceRes = 1 } = {}) {
   for (const s of [-1, 1]) {
     const piv = new THREE.Group(); piv.position.set(s * .19, .25, 0); hips.add(piv);
     add(piv, new THREE.SphereGeometry(.058, 12, 10), mShirt);
-    add(piv, new THREE.CapsuleGeometry(.048, .2, 6, 10), mShirt, 0, -.14, 0);
-    const hand = add(piv, new THREE.SphereGeometry(.06, 16, 12), mSkin, 0, -.29, 0);
+    if (sport) {
+      add(piv, new THREE.CapsuleGeometry(.05, .06, 6, 10), mShirt, 0, -.07, 0);
+      add(piv, new THREE.CapsuleGeometry(.036, AL - .06, 6, 10), mSkin, 0, -.07 - AL / 2, 0);
+    } else add(piv, new THREE.CapsuleGeometry(.048, .2, 6, 10), mShirt, 0, -.14, 0);
+    const hand = add(piv, new THREE.SphereGeometry(sport ? .05 : .06, 16, 12), mSkin, 0, -AL - .09, 0);
     arms.push({ piv, hand });
   }
-  const head = new THREE.Group(); head.position.y = .56; hips.add(head);
+  const head = new THREE.Group(); head.position.y = sport ? .52 : .56; hips.add(head); if (sport) head.scale.setScalar(.86);
   const face = faceTexture(skin, a.hairColor, a.corpo === 'F', faceRes);
   add(head, new THREE.SphereGeometry(.24, 48, 32), new THREE.MeshStandardMaterial({ map: face.tex, roughness: .6 })).scale.set(1, 1.04, .97);
   for (const s of [-1, 1]) add(head, new THREE.SphereGeometry(.05, 12, 10), mSkin, s * .232, -.01, 0).scale.set(.6, 1, 1);
@@ -125,12 +134,12 @@ export function makeMii(avatar, shirt, { shadows = true, faceRes = 1 } = {}) {
   }
   let expr = 'normal';
   const setExpr = e => { if (e !== expr) { expr = e; face.draw(e); } };
-  return { root, hips, head, arms, legs, setExpr, avatar: a };
+  return { root, hips, head, arms, legs, setExpr, avatar: a, hipY: HY, handY: -AL - .09 };
 }
 
 // neutral pose; called every frame before applying the animation
 export function resetPose(m) {
-  m.hips.position.set(0, .42, 0); m.hips.rotation.set(0, 0, 0);
+  m.hips.position.set(0, m.hipY || .42, 0); m.hips.rotation.set(0, 0, 0);
   m.head.rotation.set(0, 0, 0);
   for (const a of m.arms) a.piv.rotation.set(0, 0, 0);
   for (const l of m.legs) l.rotation.set(0, 0, 0);
