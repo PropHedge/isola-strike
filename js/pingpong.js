@@ -14,7 +14,7 @@ import { leaderOf, sendRoles, goTo } from './lead.js';
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
 const R = .02;                        // raggio pallina (fisica)
 const HIT_D = .42;                    // distanza del piano di colpo oltre il bordo del tavolo
-const MII_S = 1.32;
+const MII_S = .98;
 const WIN_PTS = 11;
 const COLORS = ['#e53935', '#2f7bff', '#facc15', '#22c55e'];
 const CPU_COLOR = '#64748b';
@@ -210,8 +210,8 @@ const crowd = [];
     const row = k % 3, a = -Math.PI / 2 + (Math.floor(k / 3) / 13.3 - .5) * Math.PI * 1.55 + (Math.random() - .5) * .08;
     const r = 8.6 + row * .8, y = .5 + row * .5;
     const m = makeMii({ corpo: pick(['M', 'F']), hair: pick(HAIRS), hairColor: pick(hairCols), skin: pick(Object.keys(SKINS)), baffi: Math.random() < .25 },
-      pick(shirts), { shadows: false, faceRes: .5 });
-    m.root.scale.setScalar(1.2); m.baseY = y;
+      pick(shirts), { shadows: false, faceRes: .5, sport: true });
+    m.root.scale.setScalar(.95); m.baseY = y;
     m.root.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
     m.root.rotation.y = Math.atan2(-m.root.position.x, -m.root.position.z); m.phase = Math.random() * 6;
     scene.add(m.root); crowd.push(m);
@@ -555,7 +555,7 @@ function updateCompetitor(c, dt, now) {
   if (c.ghost !== ghost) {
     c.ghost = ghost;
     c.mats = [];
-    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .38 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
+    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .5 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
   }
   c.cool -= dt;
   // si sposta da solo verso la pallina (come nel gioco originale), più lento in battuta
@@ -691,8 +691,8 @@ function updateSplitCams(dt) {
   S.comp.forEach((me, i) => {
     const sc = splitCams[i], s = me.side;
     // come la visuale singola, ma specchiata per chi gioca dall'altro lato
-    _sp.set(me.x * .6, 3, s * (TL + 3.1));
-    _sl.set(me.x * .2 + ball.p.x * .1, .45, -s * TL * .45);
+    _sp.set(me.x * .55, 2.45, s * (TL + 3.6));
+    _sl.set(me.x * .2 + ball.p.x * .1, .55, -s * TL * .2);
     sc.pos.lerp(_sp, k); sc.look.lerp(_sl, k);
     sc.cam.position.copy(sc.pos); sc.cam.lookAt(sc.look);
   });
@@ -707,7 +707,7 @@ function renderSplit() {
     const sc = splitCams[i];
     sc.cam.aspect = half / h; sc.cam.updateProjectionMatrix();
     // il proprio giocatore è trasparente solo nella propria metà
-    S.comp.forEach(k => (k.mats || []).forEach(mt => mt.opacity = k === me ? .25 : 1));
+    S.comp.forEach(k => (k.mats || []).forEach(mt => mt.opacity = k === me ? .45 : 1));
     ringTarget.quaternion.copy(sc.cam.quaternion); ringMove.quaternion.copy(sc.cam.quaternion);
     const showRing = ringTarget.visible; ringTarget.visible = ringMove.visible = showRing && ball.hitter !== me.side;
     const x = i === 0 ? 0 : w - half;
@@ -725,7 +725,7 @@ function updateCamera(dt, now) {
   else if (humans.length >= 2) { tp.set(3.9, 2.9, 0); tl.set(0, .7, 0); }            // (con lo schermo diviso si usano le due telecamere)
   else {
     const me = S.comp[0];
-    tp.set(me.x * .6, 2.85, TL + 3.05); tl.set(me.x * .2 + ball.p.x * .1, .45, -TL * .45);  // dietro al giocatore, come in TV
+    tp.set(me.x * .55, 2.35, TL + 3.6); tl.set(me.x * .2 + ball.p.x * .1, .55, -TL * .2);  // dietro al giocatore, come in TV
   }
   if (S.mode === 'over') { const w = S.winner; tp.set(w.x + .4, 1.6, w.side * (TL + HIT_D + .25) - w.side * 2.4); tl.set(w.x, 1.1, w.side * (TL + HIT_D + .25)); }
   const k = 1 - Math.exp(-dt * 3);
