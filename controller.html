@@ -400,10 +400,11 @@ addEventListener('devicemotion', e => {
   const ch = cal ? cal.h : 1, cv = cal ? cal.v : 1, leak = Math.exp(-dt * .9);
   RY = Math.max(-140, Math.min(140, (RY + (r.gamma || 0) * dt * ch) * leak));
   RP = Math.max(-100, Math.min(100, (RP + (r.alpha || 0) * dt * cv) * leak));
+  RR = Math.max(-90, Math.min(90, (RR + (r.beta || 0) * dt) * leak));
   const n = performance.now();
-  if (conn && n - rkLast > 33) { rkLast = n; conn.send({ t: 'rk', y: Math.round(RY), p: Math.round(RP) }); }
+  if (conn && n - rkLast > 33) { rkLast = n; conn.send({ t: 'rk', y: Math.round(RY), p: Math.round(RP), r: Math.round(RR) }); }
 });
-let RY = 0, RP = 0, rkLast = 0;
+let RY = 0, RP = 0, RR = 0, rkLast = 0;
 // solo se il telefono non ha sensori: tocca il cerchio per colpire
 $('shot').addEventListener('pointerdown', e => { if (!hasMotion) { e.preventDefault(); sendSwing(.7, .25, 'fore'); } });
 </script>

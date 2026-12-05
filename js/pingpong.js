@@ -238,7 +238,7 @@ function makePaddle(color) {
   const blade = new THREE.Mesh(new THREE.CylinderGeometry(.085, .085, .012, 28), [
     new THREE.MeshStandardMaterial({ color: 0xc8955c }), new THREE.MeshStandardMaterial({ color }), new THREE.MeshStandardMaterial({ color: 0x1a1a1a })]);
   blade.rotation.x = Math.PI / 2; blade.position.y = -.17; blade.scale.set(1, 1, 1.1); g.add(blade);
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.userData.paddle = true; } });
   return g;
 }
 // side: +1 = lato vicino alla telecamera (z positivo), -1 = lato lontano
@@ -248,7 +248,7 @@ function makeCompetitor(p, side, isAI) {
   c.mii = makeMii(p ? p.avatar : { corpo: 'M', hair: 'spettinati', hairColor: '#b9b9b9', skin: 'ambrata', baffi: true }, c.color, { sport: true });
   c.mii.root.scale.setScalar(MII_S);
   const paddle = makePaddle(c.color === CPU_COLOR ? '#d61f2c' : c.color);
-  paddle.position.set(0, .01, 0); paddle.rotation.x = -.25;
+  paddle.position.set(0, .01, 0); paddle.rotation.x = -.25; paddle.scale.setScalar(1.45);   // racchetta grande e sempre ben visibile
   c.mii.arms[0].hand.add(paddle); c.paddle = paddle;
   scene.add(c.mii.root);
   return c;
@@ -556,9 +556,9 @@ function updateCompetitor(c, dt, now) {
   if (c.ghost !== ghost) {
     c.ghost = ghost;
     c.mats = [];
-    if (!c.depth) { const ms = []; m.root.traverse(o => { if (o.isMesh) ms.push(o); }); c.depth = ms.map(o => { const d = new THREE.Mesh(o.geometry, DEPTH_MAT); d.renderOrder = 999; o.add(d); return d; }); }
+    if (!c.depth) { const ms = []; m.root.traverse(o => { if (o.isMesh && !o.userData.paddle) ms.push(o); }); c.depth = ms.map(o => { const d = new THREE.Mesh(o.geometry, DEPTH_MAT); d.renderOrder = 999; d.userData.depth = true; o.add(d); return d; }); }
     c.depth.forEach(d => d.visible = ghost);
-    m.root.traverse(o => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .55 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
+    m.root.traverse(o => { if (o.isMesh && !o.userData.paddle && !o.userData.depth) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(mt => { mt.transparent = ghost; mt.opacity = ghost ? .55 : 1; mt.depthWrite = !ghost; mt.needsUpdate = true; c.mats.push(mt); }); } });
   }
   c.cool -= dt;
   // si sposta da solo verso la pallina (come nel gioco originale), più lento in battuta
@@ -624,7 +624,8 @@ function updateCompetitor(c, dt, now) {
     m.hips.rotation.y = sw * .45;
     Ra.piv.rotation.set(-.35 - sw * .75 - up * .9, 0, -.28 - Math.max(0, -sw) * .7);
     Ra.elbow.rotation.x = -1.5 - Math.max(0, sw) * .35;
-    c.paddle.rotation.y = sw * .4;
+    c.rkR = lerp(c.rkR ?? 0, clamp(c.rk.r / 70, -1.3, 1.3), 1 - Math.exp(-dt * 25));
+    c.paddle.rotation.y = sw * .4 + c.rkR;               // faccia della racchetta aperta/chiusa come il telefono
     m.head.rotation.y = -m.hips.rotation.y * .7;
   }
   // in battuta tiene la pallina nella mano sinistra e la fa rimbalzare
@@ -688,7 +689,7 @@ function openRoom() {
       else if (m.t === 'pick' && me && me === leaderOf(S.players.concat(S.waiting))) goTo(m.game, room, me);
       else if (m.t === 'avatar' && me) me.avatar = m.avatar;
       else if (m.t === 'start') startGame();
-      else if (m.t === 'rk') { const c = S.comp.find(k => k.p === me); if (c && !c.isAI) c.rk = { y: +m.y || 0, p: +m.p || 0, at: performance.now() }; }
+      else if (m.t === 'rk') { const c = S.comp.find(k => k.p === me); if (c && !c.isAI) c.rk = { y: +m.y || 0, p: +m.p || 0, r: +m.r || 0, at: performance.now() }; }
       else if (m.t === 'swing' || m.t === 'throw') {
         const c = S.comp.find(k => k.p === me);
         if (c && !c.isAI) swingFrom(c, m.power, m.spin, ['fore', 'back', 'chop', 'lob'].includes(m.kind) ? m.kind : undefined);
