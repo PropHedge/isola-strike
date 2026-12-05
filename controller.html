@@ -30,7 +30,9 @@
   #who{position:absolute;top:0;left:0;right:0;padding:14px;text-align:center;font-size:22px;font-weight:bold;background:var(--c)}
   #status{font-size:24px;font-weight:bold;text-align:center;min-height:30px}
   #aim{position:relative;width:min(340px,88vw);height:56px;border-radius:28px;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.3)}
-  #aim span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:.6;font-size:14px}
+  #dir{position:relative;width:min(340px,88vw);height:44px;border-radius:22px;background:rgba(255,255,255,.08);border:2px dashed rgba(255,255,255,.3)}
+  #dirdot{position:absolute;top:4px;width:8px;height:32px;border-radius:4px;background:#fff;left:calc(50% - 4px)}
+  #aim span,#dir span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:.6;font-size:14px}
   #aimdot{position:absolute;top:6px;width:44px;height:44px;border-radius:50%;background:var(--c);left:calc(50% - 22px);box-shadow:0 0 0 3px #fff}
   #throw{width:min(300px,76vw);height:min(300px,76vw);border-radius:50%;font-size:24px;line-height:1.2;
     background:radial-gradient(circle at 35% 30%,#fff6,transparent 40%),var(--c);box-shadow:0 10px 0 rgba(0,0,0,.35),0 0 0 6px rgba(255,255,255,.25)}
@@ -59,7 +61,8 @@
 <section id="pad" hidden>
   <div id="who"></div>
   <div id="status">Connesso!</div>
-  <div id="aim"><span>◀ trascina per mirare ▶</span><div id="aimdot"></div></div>
+  <div id="aim"><span>◀ posizione ▶</span><div id="aimdot"></div></div>
+  <div id="dir" class="strip"><span>↖ direzione ↗</span><div id="dirdot"></div></div>
   <button id="throw" disabled>TIENI PREMUTO<br><small>porta il braccio indietro,<br>swing in avanti e rilascia</small></button>
   <button id="start" hidden>▶ Inizia partita</button>
   <button id="edit" hidden>✏️ Modifica personaggio</button>
@@ -80,7 +83,7 @@ let conn = null, myTurn = false, hasMotion = false, samples = [];
 // [value, text] = text button; [value, null, colour] = round colour swatch
 const OPT = {
   corpo: [['M', 'Uomo'], ['F', 'Donna']],
-  hair: [['corti', 'Corti'], ['rasati', 'Rasati'], ['lunghi', 'Lunghi'], ['chignon', 'Chignon'], ['calvo', 'Calvo']],
+  hair: [['corti', 'Corti'], ['spettinati', 'Spettinati'], ['lunghi', 'Lunghi'], ['coda', 'Coda'], ['chignon', 'Chignon'], ['calvo', 'Calvo']],
   hairColor: ['#1f1a17', '#4a2f1c', '#8a5a2b', '#e8c36a', '#b5452a', '#b9b9b9'].map(c => [c, null, c]),
   skin: [['chiara', null, '#f3cfb0'], ['ambrata', null, '#d9a57a'], ['olivastra', null, '#a8723f'], ['scura', null, '#6b4430']],
   baffi: [[false, 'No'], [true, 'Sì']]
@@ -110,11 +113,12 @@ function drawPrev() {
   const top = `<path d="M44 88 Q42 22 100 22 Q158 22 156 88 Q145 52 100 50 Q55 52 44 88Z" fill="${hc}"/>`;
   let s = `<path d="M38 220 Q38 152 100 152 Q162 152 162 220Z" fill="${shirt}"/>`;
   if (a.hair === 'lunghi') s += `<rect x="44" y="50" width="112" height="${a.corpo === 'F' ? 130 : 112}" rx="34" fill="${hc}"/>`;
-  if (a.hair === 'chignon') s += `<circle cx="58" cy="30" r="20" fill="${hc}"/><circle cx="142" cy="30" r="20" fill="${hc}"/>`;
+  if (a.hair === 'chignon') s += `<circle cx="100" cy="18" r="22" fill="${hc}"/>`;
+  if (a.hair === 'coda') s += `<ellipse cx="158" cy="110" rx="14" ry="38" fill="${hc}"/>`;
+  if (a.hair === 'spettinati') s += `<path d="M48 60 L56 18 L76 44 L90 10 L106 40 L124 12 L132 44 L150 22 L152 64Z" fill="${hc}"/>`;
   s += `<circle cx="44" cy="92" r="11" fill="${sk}"/><circle cx="156" cy="92" r="11" fill="${sk}"/>`;
   s += `<ellipse cx="100" cy="90" rx="${a.corpo === 'F' ? 52 : 56}" ry="62" fill="${sk}"/>`;
-  if (['corti', 'lunghi', 'chignon'].includes(a.hair)) s += top;
-  if (a.hair === 'rasati') s += `<path d="M46 80 Q46 28 100 28 Q154 28 154 80 Q140 50 100 48 Q60 50 46 80Z" fill="${hc}" opacity=".8"/>`;
+  if (a.hair !== 'calvo') s += top;
   s += `<ellipse cx="78" cy="90" rx="7" ry="10" fill="#1a1a1a"/><ellipse cx="122" cy="90" rx="7" ry="10" fill="#1a1a1a"/>`;
   s += `<ellipse cx="100" cy="108" rx="8" ry="7" fill="${sk}" stroke="rgba(0,0,0,.15)" stroke-width="2"/>`;
   s += `<path d="M80 126 Q100 142 120 126" stroke="#7a2a2a" stroke-width="5" fill="none" stroke-linecap="round"/>`;
@@ -152,7 +156,9 @@ $('go').onclick = async () => {
   const peer = new Peer();
   peer.on('open', () => {
     conn = peer.connect('isolastrike-' + room, { reliable: true });
-    conn.on('open', () => conn.send({ t: 'hello', name, avatar: AV }));
+    const to = setTimeout(() => { if (!joined) $('jmsg').textContent = 'La TV non risponde: controlla il codice, ricarica la pagina della TV e riprova.'; }, 9000);
+    conn.on('open', () => { clearTimeout(to); conn.send({ t: 'hello', name, avatar: AV }); });
+    conn.on('error', e => $('jmsg').textContent = 'Errore di connessione: ' + (e.type || e));
     conn.on('data', onData);
     conn.on('close', () => { myTurn = false; status('Disconnesso: ricarica la pagina'); $('throw').disabled = true; });
   });
@@ -176,26 +182,39 @@ function onData(m) {
   if (m.t === 'turn') {
     $('start').hidden = true; $('edit').hidden = true; myTurn = m.yours; $('throw').disabled = !m.yours;
     status(m.yours ? `Tocca a te! · Frame ${m.frame}` : `Tocca a ${m.name}…`);
-    if (m.yours) { vib([80, 60, 80]); setAim(0); }
+    if (m.yours) { vib([80, 60, 80]); setAim(0); setDir(0); }
   }
   if (m.t === 'result') { status(m.text); if (m.big) vib([60, 40, 60, 40, 200]); }
 }
 $('start').onclick = () => conn && conn.send({ t: 'start' });
 
 /* --- mira --- */
-let aim = 0, lastAimSend = 0;
-function setAim(x) {
-  aim = clamp(x, -1, 1);
-  $('aimdot').style.left = `calc(${(aim + 1) * 50}% - 22px)`;
+let aim = 0, dir = 0, lastAimSend = 0;
+function sendAim(force) {
   const n = performance.now();
-  if (conn && myTurn && n - lastAimSend > 50) { lastAimSend = n; conn.send({ t: 'aim', x: aim }); }
+  if (conn && myTurn && (force || n - lastAimSend > 50)) { lastAimSend = n; conn.send({ t: 'aim', x: aim, a: dir }); }
 }
-const aimEl = $('aim');
-let aiming = false;
-function aimFrom(e) { const r = aimEl.getBoundingClientRect(); setAim(((e.clientX - r.left) / r.width) * 2 - 1); }
-aimEl.addEventListener('pointerdown', e => { aiming = true; aimEl.setPointerCapture(e.pointerId); aimFrom(e); });
-aimEl.addEventListener('pointermove', e => aiming && aimFrom(e));
-aimEl.addEventListener('pointerup', e => { aiming = false; if (conn && myTurn) conn.send({ t: 'aim', x: aim }); });
+function setAim(x) { aim = clamp(x, -1, 1); $('aimdot').style.left = `calc(${(aim + 1) * 50}% - 22px)`; sendAim(); }
+function setDir(x) { dir = clamp(x, -1, 1); $('dirdot').style.left = `calc(${(dir + 1) * 50}% - 4px)`; $('dirdot').style.transform = `rotate(${dir * 30}deg)`; sendAim(); }
+function strip(el, set) {
+  let on = false;
+  const from = e => { const r = el.getBoundingClientRect(); set(((e.clientX - r.left) / r.width) * 2 - 1); };
+  el.addEventListener('pointerdown', e => { on = true; el.setPointerCapture(e.pointerId); from(e); });
+  el.addEventListener('pointermove', e => on && from(e));
+  el.addEventListener('pointerup', () => { on = false; sendAim(true); });
+}
+strip($('aim'), setAim); strip($('dir'), setDir);
+
+// mentre tieni premuto: l'angolo del braccio (dal giroscopio) va in diretta sulla TV
+let armInt = 0, armSign = 0, lastMot = 0, armTimer = null;
+function onSwingMotion(e) {
+  if (!holding) return;
+  const r = e.rotationRate; if (!r || r.beta === null) return;
+  const n = performance.now(), dt = lastMot ? Math.min(.05, (n - lastMot) / 1000) : 0; lastMot = n;
+  armInt += (r.beta || 0) * dt;                            // gradi
+  if (!armSign && Math.abs(armInt) > 12) armSign = Math.sign(armInt);   // il primo movimento è all'indietro
+}
+addEventListener('devicemotion', onSwingMotion);
 
 /* --- lancio --- */
 const th = $('throw');
@@ -204,11 +223,17 @@ th.addEventListener('pointerdown', e => {
   if (!myTurn) return;
   holding = true; t0 = performance.now(); sx = e.clientX; sy = e.clientY;
   th.setPointerCapture(e.pointerId); th.classList.add('hold'); vib(15);
+  armInt = 0; armSign = 0; lastMot = 0;
+  conn && conn.send({ t: 'hold' });
+  clearInterval(armTimer);
+  armTimer = setInterval(() => {
+    if (conn && holding && hasMotion && armSign) conn.send({ t: 'arm', a: clamp(-.5 + armSign * armInt * Math.PI / 180, -2.2, 1.8) });
+  }, 33);
 });
-th.addEventListener('pointercancel', () => { holding = false; th.classList.remove('hold'); });
+th.addEventListener('pointercancel', () => { holding = false; clearInterval(armTimer); th.classList.remove('hold'); conn && conn.send({ t: 'cancel' }); });
 th.addEventListener('pointerup', e => {
   if (!holding) return;
-  holding = false; th.classList.remove('hold');
+  holding = false; clearInterval(armTimer); th.classList.remove('hold');
   const now = performance.now();
   const avg = (arr, k) => arr.length ? arr.reduce((s, x) => s + x[k], 0) / arr.length : 0;
   let power, spin, angle = 0;
@@ -217,13 +242,13 @@ th.addEventListener('pointerup', e => {
   if (hasMotion && win.length > 5 && dy < 60) {
     let peak = 0;
     for (const s of win) peak = Math.max(peak, Math.hypot(s.a, s.b, s.g));
-    if (peak < 90) { tip('Swing troppo debole! Tieni premuto, porta il braccio indietro e poi avanti, rilascia.'); return; }
+    if (peak < 90) { tip('Swing troppo debole! Tieni premuto, porta il braccio indietro e poi avanti, rilascia.'); conn.send({ t: 'cancel' }); return; }
     power = clamp((peak - 90) / 600, 0, 1);
     const tail = win.filter(s => s.t > now - 180);
     spin = clamp(avg(tail, 'g') / 300, -1, 1);
     angle = clamp(avg(tail, 'a') / 4000, -0.04, 0.04);
   } else {
-    if (dy < 40) { tip('Scorri verso l\'alto (o fai lo swing) per lanciare!'); return; }
+    if (dy < 40) { tip('Scorri verso l\'alto (o fai lo swing) per lanciare!'); conn.send({ t: 'cancel' }); return; }
     const dt = Math.max(60, now - t0);
     power = clamp((dy / dt) / 2.2, 0, 1);
     spin = clamp((e.clientX - sx) / 150, -1, 1);
