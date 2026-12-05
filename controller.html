@@ -52,7 +52,7 @@
   #racket{width:min(360px,92vw);display:flex;flex-direction:column;align-items:center;gap:10px}
   #shot{width:min(230px,60vw);height:min(230px,60vw);border-radius:50%;display:flex;align-items:center;justify-content:center;text-align:center;font-size:30px;font-weight:900;
     background:radial-gradient(circle at 35% 30%,#fff6,transparent 45%),var(--c);box-shadow:0 10px 0 rgba(0,0,0,.35);transition:transform .1s}
-  #shot.hit{transform:scale(.9)}#calib{font-size:16px;color:#ffd36e;text-align:center;min-height:20px}
+  #shot.hit{transform:scale(.9)}#calib{font-size:16px;color:#ffd36e;text-align:center;min-height:20px}#calib.big{font-size:21px;color:#fff;background:#2f7bff;border-radius:18px;padding:18px 14px;box-shadow:0 0 0 4px #ffd36e;animation:pulse 1.2s infinite}@keyframes pulse{50%{box-shadow:0 0 0 10px rgba(255,211,110,.35)}}
   #pick{width:min(360px,94vw);text-align:center}.ptitle{font-size:18px;margin-bottom:10px}
   .pgames{display:flex;gap:10px}.pgames button{flex:1;padding:16px 4px;font-size:34px;border-radius:18px;background:rgba(255,255,255,.16);box-shadow:0 6px 0 rgba(0,0,0,.3)}
   .pgames button b{display:block;font-size:15px}.pgames button i{display:block;font-size:11px;font-weight:normal}.pgames button.on{background:#ffd36e;color:#3a2600}
@@ -87,8 +87,8 @@
   <div id="racket" hidden>
     <div id="shot">🏓</div>
     <div id="calib"></div>
-    <p class="rk">Tieni il telefono come una racchetta (schermo di lato) e colpisci quando l'<b style="color:#35e06b">anello verde</b> si chiude.<br>
-      <b>Dritto</b>: swing dal tuo lato destro · <b>Rovescio</b>: dal lato sinistro<br><b>Taglio</b>: colpo dall'alto verso il basso · <b>Pallonetto</b>: dal basso verso l'alto</p>
+    <p class="rk">La racchetta sullo schermo copia il telefono.<br><b>Battuta</b>: alza il telefono di scatto per lanciare la pallina, poi colpisci.<br>
+      <b>Dritto</b>: racchetta a destra · <b>Rovescio</b>: a sinistra<br><b>Direzione</b>: la pallina va dove rivolgi la faccia della racchetta<br><b>Taglio</b>: colpo verso il basso · <b>Pallonetto</b>: verso l'alto</p>
   </div>
   <div id="pick" hidden>
     <div class="ptitle">👑 Sei il capogruppo: scegli il gioco</div>
@@ -361,7 +361,11 @@ function setGame(g) {
 let cal = JSON.parse(localStorage.getItem('isppcal') || 'null');
 let swOn = false, swLast = 0, H = 0, V = 0, peak = 0, prevMag = 0, sent = false;
 const SHOT = { fore: '🏓 DRITTO', back: '🔄 ROVESCIO', chop: '✂️ TAGLIO', lob: '🌈 PALLONETTO' };
-function calibMsg() { $('calib').textContent = cal ? '' : 'Prima di iniziare: fai un DRITTO di prova (swing da destra verso sinistra)'; }
+function calibMsg() {
+  const el = $('calib');
+  if (!q0) { el.innerHTML = '👉 <b>Punta il telefono verso lo schermo</b><br>(come un telecomando, schermo verso l'alto)<br>e <b>TOCCA QUI</b> per centrare la racchetta'; el.classList.add('big'); }
+  else { el.textContent = 'Racchetta centrata ✔ · tocca di nuovo per ricentrare'; el.classList.remove('big'); }
+}
 function sendSwing(power, spin, kind) {
   const n = performance.now();
   if (game !== 'pingpong' || !conn || n - swLast < 350) return;
@@ -415,9 +419,8 @@ const qMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a
 addEventListener('deviceorientation', e => {
   if (game !== 'pingpong') return;
   if (e.alpha === null) { $('calib').textContent = 'Il telefono non manda i dati di orientamento: apri il sito in Chrome e consenti i sensori di movimento.'; return; }
-  if (!q0) $('calib').textContent = '';
   qNow = eulerQ(e.alpha, e.beta, e.gamma);
-  if (!q0) q0 = qNow;
+  if (!q0) return;                                          // si parte solo dopo aver centrato
   const n = performance.now();
   if (conn && n - rkLast > 33) {
     rkLast = n;
@@ -425,7 +428,7 @@ addEventListener('deviceorientation', e => {
     conn.send({ t: 'rk', q: r.map(v => Math.round(v * 1000) / 1000) });
   }
 });
-$('racket').addEventListener('pointerdown', () => { if (qNow) { q0 = qNow; tip('Racchetta centrata ✔'); vib(20); } });
+$('racket').addEventListener('pointerdown', () => { if (qNow) { q0 = qNow; conn && conn.send({ t: 'center' }); calibMsg(); vib(30); } });
 // solo se il telefono non ha sensori: tocca il cerchio per colpire
 $('shot').addEventListener('pointerdown', e => { if (!hasMotion) { e.preventDefault(); sendSwing(.7, .25, 'fore'); } });
 </script>
