@@ -40,13 +40,15 @@
   #throw small{font-size:15px;font-weight:normal;opacity:.9}
   #throw.hold{transform:scale(.94);box-shadow:0 4px 0 rgba(0,0,0,.35),0 0 0 10px #ffd36e}
   #throw:disabled{filter:grayscale(.8) brightness(.6)}
-  #racket{width:min(360px,92vw);display:flex;flex-direction:column;gap:12px}#racket .shots{display:flex;gap:12px;width:100%}
-  #racket button{flex:1;padding:18px 6px;font-size:20px;border-radius:20px;background:rgba(255,255,255,.16);box-shadow:0 6px 0 rgba(0,0,0,.3)}
-  #racket button.big{height:min(36vh,220px);font-size:24px;background:radial-gradient(circle at 35% 30%,#fff6,transparent 45%),var(--c)}
-  #racket button:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.3)}
+  #racket{width:min(360px,92vw);display:flex;flex-direction:column;align-items:center;gap:10px}
+  #shot{width:min(230px,60vw);height:min(230px,60vw);border-radius:50%;display:flex;align-items:center;justify-content:center;text-align:center;font-size:30px;font-weight:900;
+    background:radial-gradient(circle at 35% 30%,#fff6,transparent 45%),var(--c);box-shadow:0 10px 0 rgba(0,0,0,.35);transition:transform .1s}
+  #shot.hit{transform:scale(.9)}#calib{font-size:16px;color:#ffd36e;text-align:center;min-height:20px}
+  #pick{width:min(360px,94vw);text-align:center}.ptitle{font-size:18px;margin-bottom:10px}
+  .pgames{display:flex;gap:10px}.pgames button{flex:1;padding:16px 4px;font-size:34px;border-radius:18px;background:rgba(255,255,255,.16);box-shadow:0 6px 0 rgba(0,0,0,.3)}
+  .pgames button b{display:block;font-size:15px}.pgames button i{display:block;font-size:11px;font-weight:normal}.pgames button.on{background:#ffd36e;color:#3a2600}
+  .pgames button:disabled{opacity:.45}#racket .shots{display:flex;gap:12px;width:100%}
   #racket .rk{text-align:center;font-size:15px;opacity:.85;margin:0}
-  #racketOld{width:min(320px,80vw);height:min(320px,80vw);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:20px;
-    background:radial-gradient(circle at 35% 30%,#fff6,transparent 40%),var(--c);box-shadow:0 10px 0 rgba(0,0,0,.35),0 0 0 6px rgba(255,255,255,.25);font-size:19px}
   #racket{font-size:20px}#racket small{font-size:14px;opacity:.85;margin-top:6px}#racket.hit{transform:scale(.94);box-shadow:0 4px 0 rgba(0,0,0,.35),0 0 0 12px #ffd36e}
   #tip{min-height:40px;text-align:center;font-size:17px;max-width:340px;opacity:.9}
   #jmsg{min-height:22px;text-align:center}
@@ -73,9 +75,14 @@
   <div id="aim"><span>◀ posizione ▶</span><div id="aimdot"></div></div>
   <div id="dir" class="strip"><span>↖ direzione ↗</span><div id="dirdot"></div></div>
   <div id="racket" hidden>
-    <div class="shots"><button data-k="fore" class="big">🏓 DRITTO</button><button data-k="back" class="big">ROVESCIO</button></div>
-    <div class="shots"><button data-k="chop">✂️ Taglio</button><button data-k="lob">🌈 Pallonetto</button></div>
-    <p class="rk">Tocca quando l'<b style="color:#35e06b">anello verde</b> si chiude sulla pallina, oppure fai lo swing col telefono.</p>
+    <div id="shot">🏓</div>
+    <div id="calib"></div>
+    <p class="rk">Tieni il telefono come una racchetta (schermo di lato) e colpisci quando l'<b style="color:#35e06b">anello verde</b> si chiude.<br>
+      <b>Dritto</b>: swing dal tuo lato destro · <b>Rovescio</b>: dal lato sinistro<br><b>Taglio</b>: colpo dall'alto verso il basso · <b>Pallonetto</b>: dal basso verso l'alto</p>
+  </div>
+  <div id="pick" hidden>
+    <div class="ptitle">👑 Sei il capogruppo: scegli il gioco</div>
+    <div class="pgames"><button data-g="bowling">🎳<b>Bowling</b></button><button data-g="pingpong">🏓<b>Ping pong</b></button><button disabled>🏐<b>Pallavolo</b><i>in arrivo</i></button></div>
   </div>
   <button id="throw" disabled>TIENI PREMUTO<br><small>porta il braccio indietro,<br>swing in avanti e rilascia</small></button>
   <button id="start" hidden>▶ Inizia partita</button>
@@ -178,7 +185,7 @@ function connect(room, name) {
   peer.on('open', () => {
     conn = peer.connect('isolastrike-' + room, { reliable: true });
     const to = setTimeout(() => { if (!joined) fail('La TV non risponde: ricarica la pagina della TV e scansiona di nuovo il QR'); }, 9000);
-    conn.on('open', () => { clearTimeout(to); retries = 0; conn.send({ t: 'hello', name, avatar: AV }); });
+    conn.on('open', () => { clearTimeout(to); retries = 0; conn.send({ t: 'hello', name, avatar: AV, color: localStorage.getItem('iscolor') || '' }); });
     conn.on('error', e => !joined && fail('Errore di connessione: ' + (e.type || e)));
     conn.on('data', onData);
     // la TV ha cambiato gioco (o si è ricaricata): mi ricollego da solo alla stessa stanza
@@ -204,14 +211,15 @@ function onData(m) {
   if (m.t === 'welcome') {
     document.documentElement.style.setProperty('--c', m.color);
     $('who').textContent = m.name; $('join').hidden = true; $('pad').hidden = false;
-    joined = true; shirt = m.color; drawPrev(); setGame(m.game || 'bowling');
+    joined = true; shirt = m.color; localStorage.setItem('iscolor', m.color); drawPrev(); setGame(m.game || 'bowling');
     $('lname').hidden = $('lroom').hidden = true; $('go').textContent = 'Salva personaggio';
-    if (!hasMotion) setTimeout(() => { if (!hasMotion) tip(game === 'pingpong' ? 'Sensori non disponibili: tocca il cerchio per colpire (scorri in su per un colpo forte).' : 'Sensori non disponibili: tieni premuto e scorri verso l\'alto per lanciare.'); }, 1500);
+    if (!hasMotion) setTimeout(() => { if (!hasMotion) tip(game === 'pingpong' ? 'Sensori non disponibili: tocca il cerchio per colpire.' : 'Sensori non disponibili: tieni premuto e scorri verso l\'alto per lanciare.'); }, 1500);
   }
-  if (m.t === 'lobby') { status('In attesa degli altri giocatori…'); $('start').hidden = false; $('edit').hidden = false; $('throw').disabled = true; myTurn = false; }
+  if (m.t === 'lobby') { inLobby = true; showLobby(); $('throw').disabled = true; myTurn = false; }
+  if (m.t === 'role') { leader = m.leader; leaderName = m.leaderName; if (inLobby) showLobby(); }
   if (m.t === 'wait') status('Partita in corso: entrerai nella prossima');
   if (m.t === 'turn') {
-    $('start').hidden = true; $('edit').hidden = true; myTurn = m.yours; $('throw').disabled = !m.yours;
+    inLobby = false; setGame(game); $('pick').hidden = true; $('start').hidden = true; $('edit').hidden = true; myTurn = m.yours; $('throw').disabled = !m.yours;
     status(game === 'pingpong' ? 'Partita iniziata!' : m.yours ? `Tocca a te! · Frame ${m.frame}` : `Tocca a ${m.name}…`);
     if (m.yours) { vib([80, 60, 80]); setAim(0); setDir(0); }
   }
@@ -219,37 +227,75 @@ function onData(m) {
   if (m.t === 'result') { status(m.text); if (m.big) vib([60, 40, 60, 40, 200]); }
 }
 $('start').onclick = () => conn && conn.send({ t: 'start' });
+let inLobby = false, leader = false, leaderName = '';
+function showLobby() {
+  const hub = game === 'hub';
+  $('pick').hidden = !leader;
+  document.querySelectorAll('.pgames button[data-g]').forEach(b => b.classList.toggle('on', b.dataset.g === game));
+  $('start').hidden = hub || !leader; $('edit').hidden = false;
+  $('racket').hidden = true; $('aim').hidden = $('dir').hidden = $('throw').hidden = true;
+  tip(hub ? 'Il capogruppo sceglie il gioco; poi si gioca tutti dal telefono.' : 'Quando siete pronti, il capogruppo preme Inizia.');
+  status(leader ? (hub ? 'Scegli a cosa giocare!' : 'Premi Inizia quando ci siete tutti') : `Aspetta: ${leaderName || 'il capogruppo'} sceglie il gioco`);
+}
+document.querySelectorAll('.pgames button[data-g]').forEach(b => b.onclick = () => {
+  if (b.dataset.g === game) return;
+  conn && conn.send({ t: 'pick', game: b.dataset.g }); status('Cambio gioco…');
+});
 
 /* --- ping pong: il telefono è la racchetta --- */
 function setGame(g) {
   game = g;
   const pp = g === 'pingpong';
-  $('racket').hidden = !pp; $('aim').hidden = $('dir').hidden = $('throw').hidden = pp;
+  $('racket').hidden = !pp; $('aim').hidden = $('dir').hidden = $('throw').hidden = pp || g === 'hub';
+  if (pp) calibMsg();
   tip(pp ? 'Il personaggio si sposta da solo: tu pensa al tempo! Prima = incrociato, dopo = lungolinea. Ruota il polso per dare effetto.' : 'Ruota il polso durante il rilascio per dare effetto alla palla.');
 }
-let swPeak = 0, swG = 0, swN = 0, swLast = 0, swOn = false;
+// Riconosce il colpo dal movimento, come col telecomando della Wii.
+// Telefono tenuto come una racchetta (schermo di lato): lo swing orizzontale ruota attorno all'asse lungo
+// del telefono (gamma), quello verticale attorno all'asse che esce dallo schermo (alpha).
+// Il primo dritto serve da taratura: impara quale verso è "dritto" e quale è "verso l'alto".
+let cal = JSON.parse(localStorage.getItem('isppcal') || 'null');
+let swOn = false, swLast = 0, H = 0, V = 0, peak = 0, prevMag = 0, sent = false;
+const SHOT = { fore: '🏓 DRITTO', back: '🔄 ROVESCIO', chop: '✂️ TAGLIO', lob: '🌈 PALLONETTO' };
+function calibMsg() { $('calib').textContent = cal ? '' : 'Prima di iniziare: fai un DRITTO di prova (swing da destra verso sinistra)'; }
 function sendSwing(power, spin, kind) {
   const n = performance.now();
-  if (game !== 'pingpong' || !conn || n - swLast < 330) return;
+  if (game !== 'pingpong' || !conn || n - swLast < 350) return;
   swLast = n; conn.send({ t: 'swing', power, spin, kind });
   vib(25);
+  $('shot').textContent = SHOT[kind] || '🏓'; $('shot').classList.add('hit'); setTimeout(() => $('shot').classList.remove('hit'), 140);
+}
+function classify() {
+  if (!cal) {                                           // taratura col primo dritto
+    cal = { h: Math.sign(H) || 1, v: Math.sign(V) || 1 };
+    localStorage.setItem('isppcal', JSON.stringify(cal)); calibMsg();
+    tip('Tarato! Ora gioca: dritto, rovescio, taglio (giù) e pallonetto (su).');
+  }
+  const h = H * cal.h, v = V * cal.v;                   // h > 0 = dritto, v > 0 = verso l'alto
+  let kind;
+  if (Math.abs(v) > Math.abs(h) * 1.3) kind = v > 0 ? 'lob' : 'chop';
+  else kind = h >= 0 ? 'fore' : 'back';
+  const power = Math.max(.15, Math.min(1, (peak - 250) / 850));
+  const spin = Math.max(-1, Math.min(1, (kind === 'chop' ? -.9 : v / (Math.abs(h) + 1)) ));
+  sendSwing(power, spin, kind);
 }
 addEventListener('devicemotion', e => {
   if (game !== 'pingpong') return;
   const r = e.rotationRate; if (!r || r.alpha === null) return;
+  hasMotion = true;
+  const dt = Math.min(.05, (e.interval > 1 ? e.interval / 1000 : e.interval) || .016);
   const mag = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0);
-  if (mag > 260) { swOn = true; swPeak = Math.max(swPeak, mag); swG += r.gamma || 0; swN++; }
-  else if (swOn && mag < 140) {
-    swOn = false;
-    sendSwing(Math.max(.15, Math.min(1, (swPeak - 260) / 900)), Math.max(-1, Math.min(1, swG / swN / 300)));
-    swPeak = swG = swN = 0;
+  if (!swOn && mag > 160) { swOn = true; H = V = peak = 0; sent = false; }
+  if (swOn) {
+    H += (r.gamma || 0) * dt; V += (r.alpha || 0) * dt; peak = Math.max(peak, mag);
+    // il colpo parte al picco dello swing (come sulla Wii), non alla fine
+    if (!sent && peak > 300 && mag < prevMag * .92) { sent = true; classify(); }
+    if (mag < 110) swOn = false;
   }
+  prevMag = mag;
 });
-// pulsanti dei colpi (sempre disponibili, anche senza sensori)
-document.querySelectorAll('#racket button').forEach(b => b.addEventListener('pointerdown', e => {
-  e.preventDefault(); const k = b.dataset.k;
-  sendSwing(k === 'lob' ? .8 : k === 'chop' ? .6 : .75, k === 'chop' ? -.9 : .25, k);
-}));
+// solo se il telefono non ha sensori: tocca il cerchio per colpire
+$('shot').addEventListener('pointerdown', e => { if (!hasMotion) { e.preventDefault(); sendSwing(.7, .25, 'fore'); } });
 </script>
 </body>
 </html>

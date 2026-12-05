@@ -6,6 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { makeMii, resetPose, SKINS, HAIRS } from './js/mii.js';
+import { leaderOf, sendRoles, goTo } from './js/lead.js';
 
 /* ================= costanti (metri) ================= */
 const LANE_W = 1.066, LH = LANE_W / 2, GW = 0.24;
@@ -505,11 +506,11 @@ function setAvatar(p, a) {
 }
 function removeChar(p) { if (p.mii) scene.remove(p.mii.root); p.mii = null; }
 
-function addPlayer(name, conn, avatar) {
+function addPlayer(name, conn, avatar, pref) {
   const all = S.players.concat(S.waiting);
   if (all.length >= 4) { if (conn) conn.send({ t: 'full' }); return null; }
   const used = all.map(p => p.color);
-  const color = COLORS.find(c => !used.includes(c));
+  const color = COLORS.includes(pref) && !used.includes(pref) ? pref : COLORS.find(c => !used.includes(c));
   const p = { name: (name || 'Giocatore').slice(0, 12), color, conn, frames: emptyFrames() };
   setAvatar(p, avatar);
   (S.mode === 'lobby' ? S.players : S.waiting).push(p);
@@ -792,6 +793,7 @@ function banner(text, sub, color) {
 function renderLobby() {
   $('plist').innerHTML = S.players.concat(S.waiting).map(p => `<div class="pl" style="background:${p.color}">${p.name}</div>`).join('')
     || '<div style="opacity:.6">Nessun giocatore ancora</div>';
+  sendRoles(S.players.concat(S.waiting), send);
 }
 let peer = null, room = '', wantRoom = (new URLSearchParams(location.search).get('room') || '').replace(/\D/g, ''), roomTries = 0;
 function openRoom() {
@@ -815,7 +817,8 @@ function openRoom() {
     let me = null;
     conn.on('data', m => {
       if (!m || typeof m !== 'object') return;
-      if (m.t === 'hello' && !me) me = addPlayer(String(m.name || ''), conn, m.avatar);
+      if (m.t === 'hello' && !me) me = addPlayer(String(m.name || ''), conn, m.avatar, m.color);
+      else if (m.t === 'pick' && me && me === leaderOf(S.players.concat(S.waiting))) goTo(m.game, room, me);
       else if (m.t === 'avatar' && me) setAvatar(me, m.avatar);
       else if (m.t === 'start') startGame();
       else if (me && me === curP()) {

@@ -8,6 +8,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { makeMii, resetPose, SKINS, HAIRS } from './mii.js';
+import { leaderOf, sendRoles, goTo } from './lead.js';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
@@ -616,12 +617,13 @@ function sendAll(o) { S.players.concat(S.waiting).forEach(p => send(p, o)); }
 function renderLobby() {
   $('plist').innerHTML = S.players.concat(S.waiting).map((p, i) => `<div class="pl" style="background:${p.color}">${p.name}${i > 1 ? ' <small>(in attesa)</small>' : ''}</div>`).join('')
     || '<div style="opacity:.6">Nessun giocatore ancora</div>';
+  sendRoles(S.players.concat(S.waiting), send);
 }
-function addPlayer(name, conn, avatar) {
+function addPlayer(name, conn, avatar, pref) {
   const all = S.players.concat(S.waiting);
   if (all.length >= 4) { if (conn) conn.send({ t: 'full' }); return null; }
   const used = all.map(p => p.color);
-  const color = COLORS.find(c => !used.includes(c));
+  const color = COLORS.includes(pref) && !used.includes(pref) ? pref : COLORS.find(c => !used.includes(c));
   const p = { name: (name || 'Giocatore').slice(0, 12), color, conn, avatar };
   (S.mode === 'lobby' ? S.players : S.waiting).push(p);
   send(p, { t: 'welcome', color, name: p.name, game: 'pingpong' });
@@ -651,7 +653,8 @@ function openRoom() {
     let me = null;
     conn.on('data', m => {
       if (!m || typeof m !== 'object') return;
-      if (m.t === 'hello' && !me) me = addPlayer(String(m.name || ''), conn, m.avatar);
+      if (m.t === 'hello' && !me) me = addPlayer(String(m.name || ''), conn, m.avatar, m.color);
+      else if (m.t === 'pick' && me && me === leaderOf(S.players.concat(S.waiting))) goTo(m.game, room, me);
       else if (m.t === 'avatar' && me) me.avatar = m.avatar;
       else if (m.t === 'start') startGame();
       else if (m.t === 'swing' || m.t === 'throw') {
