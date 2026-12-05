@@ -179,6 +179,7 @@ $('go').onclick = async () => {
       if (r !== 'granted') $('jmsg').textContent = 'Sensori negati: lancerai con uno swipe.';
     }
   } catch (e) { }
+  try { if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') await DeviceOrientationEvent.requestPermission(); } catch (e) { }
   addEventListener('devicemotion', onMotion);
   const room = $('room').value.trim(), name = $('name').value.trim() || 'Giocatore';
   localStorage.setItem('isname', name); localStorage.setItem('isroom', room);
@@ -351,7 +352,7 @@ function setGame(g) {
   const pp = g === 'pingpong';
   $('racket').hidden = !pp; $('aim').hidden = $('dir').hidden = $('throw').hidden = pp || g === 'hub';
   if (pp) calibMsg();
-  tip(pp ? 'Tieni il telefono dritto come una racchetta e tocca lo schermo per centrarla. Battuta: alza il telefono per lanciare la pallina, poi colpisci. Racchetta a destra = dritto, a sinistra = rovescio; swing verso l'alto = effetto in avanti, verso il basso = taglio.' : 'Ruota il polso durante il rilascio per dare effetto alla palla.');
+  tip(pp ? 'Tieni il telefono dritto come una racchetta e tocca lo schermo per centrarla. Battuta: alza il telefono per lanciare la pallina, poi colpisci. Racchetta a destra = dritto, a sinistra = rovescio; swing verso su = effetto in avanti, verso il basso = taglio.' : 'Ruota il polso durante il rilascio per dare effetto alla palla.');
 }
 // Riconosce il colpo dal movimento, come col telecomando della Wii.
 // Telefono tenuto come una racchetta (schermo di lato): lo swing orizzontale ruota attorno all'asse lungo
@@ -412,7 +413,9 @@ function eulerQ(a, b, g) {                                   // deviceorientatio
 }
 const qMul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 addEventListener('deviceorientation', e => {
-  if (game !== 'pingpong' || e.alpha === null) return;
+  if (game !== 'pingpong') return;
+  if (e.alpha === null) { $('calib').textContent = 'Il telefono non manda i dati di orientamento: apri il sito in Chrome e consenti i sensori di movimento.'; return; }
+  if (!q0) $('calib').textContent = '';
   qNow = eulerQ(e.alpha, e.beta, e.gamma);
   if (!q0) q0 = qNow;
   const n = performance.now();

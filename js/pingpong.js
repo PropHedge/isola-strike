@@ -7,8 +7,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { makeMii, resetPose, SKINS, HAIRS } from './mii.js';
-import { leaderOf, sendRoles, goTo } from './lead.js';
+import { makeMii, resetPose, SKINS, HAIRS } from './mii.js?v=1796508097';
+import { leaderOf, sendRoles, goTo } from './lead.js?v=1796508097';
 
 /* ================= costanti (metri, tavolo regolamentare) ================= */
 const TL = 1.37, TW = .7625, TH = .76, NET_H = .1525, NET_W = .915;
@@ -244,6 +244,13 @@ function makePaddle(color) {
 // side: +1 = lato vicino alla telecamera (z positivo), -1 = lato lontano
 const _rq = new THREE.Quaternion(), _hv = new THREE.Vector3(), _ev = new THREE.Vector3(), _tw = new THREE.Vector3(), _dv = new THREE.Vector3(), _down = new THREE.Vector3(0, -1, 0);
 const _pq0 = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - .25, 0, 0));   // racchetta a riposo: punta in alto, faccia verso la rete
+// indicatore: la TV riceve i movimenti del telefono?
+const linkEl = Object.assign(document.createElement('div'), { id: 'rklink' });
+linkEl.style.cssText = 'position:fixed;right:14px;bottom:12px;padding:6px 12px;border-radius:12px;font:bold 15px Trebuchet MS,sans-serif;color:#fff;background:rgba(10,30,55,.6);z-index:20;display:none';
+document.body.appendChild(linkEl);
+let linkT = 0;
+function showLink(on) { linkT = performance.now(); linkEl.style.display = 'block'; linkEl.textContent = '📱 racchetta collegata'; linkEl.style.background = 'rgba(20,140,60,.75)'; }
+setInterval(() => { if (linkEl.style.display === 'block' && performance.now() - linkT > 1500) { linkEl.textContent = '📱 nessun movimento dal telefono'; linkEl.style.background = 'rgba(180,40,40,.75)'; } }, 500);
 const DEPTH_MAT = new THREE.MeshBasicMaterial({ colorWrite: false });
 function makeCompetitor(p, side, isAI) {
   const c = { p, side, isAI, name: p ? p.name : 'CPU', color: p ? p.color : CPU_COLOR, x: 0, swingT: -1, swingKind: 'fore', pts: 0, cool: 0, react: '' };
@@ -719,7 +726,7 @@ function openRoom() {
       else if (m.t === 'avatar' && me) me.avatar = m.avatar;
       else if (m.t === 'start') startGame();
       else if (m.t === 'toss') { const c = S.comp.find(k => k.p === me); if (c && S.mode === 'serve' && S.comp[S.server] === c && c.tossT == null) { c.tossT = S.clock; } }
-      else if (m.t === 'rk') { const c = S.comp.find(k => k.p === me); if (c && !c.isAI) if (Array.isArray(m.q) && m.q.length === 4 && m.q.every(Number.isFinite)) c.rk = { q: m.q, at: performance.now() }; }
+      else if (m.t === 'rk') { const c = S.comp.find(k => k.p === me); if (c && !c.isAI) if (Array.isArray(m.q) && m.q.length === 4 && m.q.every(Number.isFinite)) { c.rk = { q: m.q, at: performance.now() }; showLink(true); } }
       else if (m.t === 'swing' || m.t === 'throw') {
         const c = S.comp.find(k => k.p === me);
         if (c && !c.isAI) swingFrom(c, m.power, m.spin, ['fore', 'back', 'chop', 'lob'].includes(m.kind) ? m.kind : undefined);
